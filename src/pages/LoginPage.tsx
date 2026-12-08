@@ -114,34 +114,34 @@ export const LoginPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     setIdentifier('rahul.priya@weddingbook.in');
-                    setPassword('Password@123');
+                    setPassword('');
                   }}
                   className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-left transition hover:bg-white/20"
                 >
                   <span className="min-w-0 flex-1">
                     <strong className="block text-white">Couple Demo: Rahul &amp; Priya</strong>
                     <span className="block break-all text-[#F1EEE5]/80">
-                      rahul.priya@weddingbook.in / Password@123
+                      rahul.priya@weddingbook.in
                     </span>
                   </span>
                   <span className="shrink-0 rounded-full bg-[#C5AD82] px-2.5 py-0.5 text-[10px] font-bold text-[#34372F]">
-                    Fill
+                    Fill Email
                   </span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
                     setIdentifier('admin@weddingbook.in');
-                    setPassword('Admin@123');
+                    setPassword('');
                   }}
                   className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-left transition hover:bg-white/20"
                 >
                   <span className="min-w-0 flex-1">
                     <strong className="block text-white">Platform Admin Demo</strong>
-                    <span className="block break-all text-[#F1EEE5]/80">admin@weddingbook.in / Admin@123</span>
+                    <span className="block break-all text-[#F1EEE5]/80">admin@weddingbook.in</span>
                   </span>
                   <span className="shrink-0 rounded-full bg-[#F8F6EF] px-2.5 py-0.5 text-[10px] font-bold text-[#34372F]">
-                    Fill
+                    Fill Email
                   </span>
                 </button>
               </div>
