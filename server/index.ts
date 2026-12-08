@@ -1,0 +1,97 @@
+import express, { Request, Response, NextFunction } from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import cookieParser from 'cookie-parser';
+import rateLimit from 'express-rate-limit';
+import path from 'node:path';
+import fs from 'node:fs';
+import { env } from './config/env.js';
+import { initDatabase } from './db/database.js';
+import authRoutes from './routes/auth.js';
+import weddingRoutes from './routes/weddings.js';
+import publicRoutes from './routes/public.js';
+import paymentRoutes, { RawBodyRequest } from './routes/payments.js';
+import dashboardRoutes from './routes/dashboard.js';
+import reportRoutes from './routes/reports.js';
+import adminRoutes from './routes/admin.js';
+
+initDatabase();
+
+const app = express();
+
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    contentSecurityPolicy: false,
+  })
+);
+app.use(
+  cors({
+    origin: [env.appUrl, 'http://localhost:5173', 'http://127.0.0.1:5173'],
+    credentials: true,
+  })
+);
+app.use(cookieParser());
+
+// Capture raw body for Razorpay webhook signature validation
+app.use(
+  express.json({
+    limit: '2mb',
+    verify: (req, _res, buf) => {
+      if ((req as Request).originalUrl.startsWith('/api/payments/webhook')) {
+        (req as RawBodyRequest).rawBody = buf;
+      }
+    },
+  })
+);
+app.use(express.urlencoded({ extended: true }));
+
+const authLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+const publicSubmitLimiter = rateLimit({
+  windowMs: 10 * 60 * 1000,
+  max: 100,
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
+app.use('/uploads', express.static(env.uploadsDir));
+
+app.get('/api/health', (_req, res) => {
+  res.json({ ok: true, service: 'Wedding Book API', timestamp: new Date().toISOString() });
+});
+
+app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/weddings', weddingRoutes);
+app.use('/api/public', publicSubmitLimiter, publicRoutes);
+app.use('/api/payments', publicSubmitLimiter, paymentRoutes);
+app.use('/api/dashboard', dashboardRoutes);
+app.use('/api/reports', reportRoutes);
+app.use('/api/admin', adminRoutes);
+
+// Serve built client in production
+const clientDist = path.resolve(process.cwd(), 'dist');
+if (fs.existsSync(clientDist)) {
+  app.use(express.static(clientDist));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/uploads')) {
+      next();
+      return;
+    }
+    res.sendFile(path.join(clientDist, 'index.html'));
+  });
+}
+
+// Multer & API error handler
+app.use((err: Error, _req: Request, res: Response, _next: NextFunction) => {
+  res.status(400).json({ error: err.message || 'Request error' });
+});
+
+app.listen(env.port, () => {
+  console.log(`Wedding Book server listening on http://localhost:${env.port}`);
+});

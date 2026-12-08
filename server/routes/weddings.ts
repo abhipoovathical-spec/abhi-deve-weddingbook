@@ -1,0 +1,525 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import QRCode from 'qrcode';
+import PDFDocument from 'pdfkit';
+import { z } from 'zod';
+import { db, generateId } from '../db/database.js';
+import { env } from '../config/env.js';
+import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
+import { uploadWeddingPhotos } from '../middleware/upload.js';
+import { getAccessibleWeddings } from './auth.js';
+
+const router = Router();
+
+const weddingProfileSchema = z.object({
+  brideName: z.string().trim().min(2).max(80),
+  groomName: z.string().trim().min(2).max(80),
+  weddingDate: z.string().trim().min(4),
+  venue: z.string().trim().min(2).max(160),
+  city: z.string().trim().min(2).max(100),
+  welcomeMessage: z.string().trim().min(5).max(800),
+  upiId: z.string().trim().max(100).optional().default(''),
+  upiPayeeName: z.string().trim().max(100).optional().default(''),
+  upiNote: z.string().trim().max(120).optional().default(''),
+  customSlug: z.string().trim().max(80).optional(),
+  subscriptionTier: z.enum(['starter', 'royal', 'heritage']).optional().default('royal'),
+});
+
+function buildSlug(groom: string, bride: string, customSlug?: string): string {
+  const base = (customSlug || `${groom}-${bride}`)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48) || 'celebration';
+
+  const existing = db.prepare('SELECT id FROM weddings WHERE slug = ?').get(base);
+  if (!existing) return base;
+  return `${base}-${crypto.randomBytes(2).toString('hex')}`;
+}
+
+function nextWeddingCode(): string {
+  const year = new Date().getFullYear();
+  const row = db.prepare('SELECT COUNT(*) AS count FROM weddings').get() as { count: number };
+  const seq = String((row?.count ?? 0) + 1).padStart(4, '0');
+  const candidate = `WB-${year}-${seq}`;
+  const exists = db.prepare('SELECT id FROM weddings WHERE wedding_code = ?').get(candidate);
+  if (!exists) return candidate;
+  return `WB-${year}-${crypto.randomInt(1000, 9999)}`;
+}
+
+router.get('/', requireAuth, (req: AuthedRequest, res) => {
+  const weddings = getAccessibleWeddings(req.user!.id, req.user!.email);
+  res.json({ weddings });
+});
+
+router.post(
+  '/',
+  requireAuth,
+  uploadWeddingPhotos.fields([
+    { name: 'coverPhoto', maxCount: 1 },
+    { name: 'couplePhoto', maxCount: 1 },
+  ]),
+  (req: AuthedRequest, res) => {
+    const parsed = weddingProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid wedding details' });
+      return;
+    }
+
+    const data = parsed.data;
+    const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const coverFile = files.coverPhoto?.[0];
+    const coupleFile = files.couplePhoto?.[0];
+
+    const weddingId = generateId('wed');
+    const weddingCode = nextWeddingCode();
+    const slug = buildSlug(data.groomName, data.brideName, data.customSlug);
+    const coverPhotoUrl = coverFile ? `/uploads/weddings/${coverFile.filename}` : null;
+    const couplePhotoUrl = coupleFile ? `/uploads/weddings/${coupleFile.filename}` : null;
+
+    db.prepare(`
+      INSERT INTO weddings (
+        id, wedding_code, slug, owner_user_id, bride_name, groom_name,
+        wedding_date, venue, city, welcome_message, cover_photo_url, couple_photo_url,
+        upi_id, upi_payee_name, upi_note, subscription_tier, status, is_demo
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
+    `).run(
+      weddingId,
+      weddingCode,
+      slug,
+      req.user!.id,
+      data.brideName,
+      data.groomName,
+      data.weddingDate,
+      data.venue,
+      data.city,
+      data.welcomeMessage,
+      coverPhotoUrl,
+      couplePhotoUrl,
+      data.upiId || null,
+      data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
+      data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
+      data.subscriptionTier
+    );
+
+    db.prepare(`
+      INSERT INTO wedding_members (id, wedding_id, user_id, invited_email, role, status, invited_by)
+      VALUES (?, ?, ?, ?, 'owner', 'active', ?)
+    `).run(generateId('wm'), weddingId, req.user!.id, req.user!.email, req.user!.id);
+
+    const targetUrl = `${env.appUrl}/w/${slug}`;
+    db.prepare(`
+      INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
+      VALUES (?, ?, ?, ?, 1, 0, 1)
+    `).run(generateId('qr'), weddingId, crypto.randomBytes(12).toString('hex'), targetUrl);
+
+    const planPrices = { starter: 0, royal: 1999, heritage: 4999 };
+    db.prepare(`
+      INSERT INTO subscriptions (id, wedding_id, plan_name, amount_inr, status)
+      VALUES (?, ?, ?, ?, 'active')
+    `).run(
+      generateId('sub'),
+      weddingId,
+      data.subscriptionTier,
+      planPrices[data.subscriptionTier]
+    );
+
+    db.prepare(`
+      INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
+      VALUES (?, ?, ?, ?, ?, 'system')
+    `).run(
+      generateId('notif'),
+      weddingId,
+      req.user!.id,
+      'Wedding Book Created',
+      `Your digital wedding book (${weddingCode}) is live at /w/${slug}. Download your QR code to share with guests!`,
+    );
+
+    const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
+    res.status(201).json({ wedding, targetUrl });
+  }
+);
+
+router.put(
+  '/:weddingId',
+  requireAuth,
+  requireWeddingAccess('admin'),
+  uploadWeddingPhotos.fields([
+    { name: 'coverPhoto', maxCount: 1 },
+    { name: 'couplePhoto', maxCount: 1 },
+  ]),
+  (req: AuthedRequest, res) => {
+    const parsed = weddingProfileSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid wedding details' });
+      return;
+    }
+
+    const weddingId = String(req.params.weddingId);
+    const existing = db
+      .prepare('SELECT cover_photo_url, couple_photo_url FROM weddings WHERE id = ?')
+      .get(weddingId) as
+      | { cover_photo_url: string | null; couple_photo_url: string | null }
+      | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Wedding not found' });
+      return;
+    }
+
+    const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
+    const coverPhotoUrl = files.coverPhoto?.[0]
+      ? `/uploads/weddings/${files.coverPhoto[0].filename}`
+      : existing.cover_photo_url;
+    const couplePhotoUrl = files.couplePhoto?.[0]
+      ? `/uploads/weddings/${files.couplePhoto[0].filename}`
+      : existing.couple_photo_url;
+
+    const data = parsed.data;
+    db.prepare(`
+      UPDATE weddings
+      SET bride_name = ?, groom_name = ?, wedding_date = ?, venue = ?, city = ?,
+          welcome_message = ?, cover_photo_url = ?, couple_photo_url = ?,
+          upi_id = ?, upi_payee_name = ?, upi_note = ?, updated_at = datetime('now')
+      WHERE id = ?
+    `).run(
+      data.brideName,
+      data.groomName,
+      data.weddingDate,
+      data.venue,
+      data.city,
+      data.welcomeMessage,
+      coverPhotoUrl,
+      couplePhotoUrl,
+      data.upiId || null,
+      data.upiPayeeName || null,
+      data.upiNote || null,
+      weddingId
+    );
+
+    const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
+    res.json({ wedding });
+  }
+);
+
+router.get('/:weddingId/qr', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = db
+    .prepare('SELECT id, wedding_code, slug, bride_name, groom_name, wedding_date, venue, city FROM weddings WHERE id = ?')
+    .get(String(req.params.weddingId)) as
+    | {
+        id: string;
+        wedding_code: string;
+        slug: string;
+        bride_name: string;
+        groom_name: string;
+        wedding_date: string;
+        venue: string;
+        city: string;
+      }
+    | undefined;
+
+  if (!wedding) {
+    res.status(404).json({ error: 'Wedding not found' });
+    return;
+  }
+
+  let qr = db
+    .prepare('SELECT * FROM qr_codes WHERE wedding_id = ? AND is_active = 1 ORDER BY version DESC LIMIT 1')
+    .get(wedding.id) as
+    | { id: string; qr_token: string; target_url: string; version: number; scan_count: number }
+    | undefined;
+
+  const origin = req.headers.origin || env.appUrl;
+  const publicUrl = `${origin}/w/${wedding.slug}`;
+
+  if (!qr) {
+    const id = generateId('qr');
+    const token = crypto.randomBytes(12).toString('hex');
+    db.prepare(`
+      INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
+      VALUES (?, ?, ?, ?, 1, 0, 1)
+    `).run(id, wedding.id, token, publicUrl);
+    qr = { id, qr_token: token, target_url: publicUrl, version: 1, scan_count: 0 };
+  }
+
+  const qrDataUrl = await QRCode.toDataURL(`${publicUrl}?qr=${qr.qr_token}`, {
+    width: 600,
+    margin: 2,
+    color: { dark: '#702D3A', light: '#FFFFFF' },
+  });
+
+  res.json({
+    wedding,
+    publicUrl,
+    qrUrlWithToken: `${publicUrl}?qr=${qr.qr_token}`,
+    qrDataUrl,
+    qrMeta: qr,
+  });
+});
+
+router.post('/:weddingId/qr/regenerate', requireAuth, requireWeddingAccess('admin'), async (req, res) => {
+  const wedding = db
+    .prepare('SELECT id, slug FROM weddings WHERE id = ?')
+    .get(String(req.params.weddingId)) as { id: string; slug: string } | undefined;
+
+  if (!wedding) {
+    res.status(404).json({ error: 'Wedding not found' });
+    return;
+  }
+
+  const latest = db
+    .prepare('SELECT COALESCE(MAX(version), 0) AS max_ver FROM qr_codes WHERE wedding_id = ?')
+    .get(wedding.id) as { max_ver: number };
+
+  const newVersion = (latest?.max_ver ?? 0) + 1;
+  const newToken = crypto.randomBytes(12).toString('hex');
+  const origin = req.headers.origin || env.appUrl;
+  const publicUrl = `${origin}/w/${wedding.slug}`;
+
+  db.prepare('UPDATE qr_codes SET is_active = 0 WHERE wedding_id = ?').run(wedding.id);
+  db.prepare(`
+    INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
+    VALUES (?, ?, ?, ?, ?, 0, 1)
+  `).run(generateId('qr'), wedding.id, newToken, publicUrl, newVersion);
+
+  const qrDataUrl = await QRCode.toDataURL(`${publicUrl}?qr=${newToken}`, {
+    width: 600,
+    margin: 2,
+    color: { dark: '#702D3A', light: '#FFFFFF' },
+  });
+
+  res.json({
+    message: 'QR code regenerated cleanly without changing your wedding URL.',
+    publicUrl,
+    qrUrlWithToken: `${publicUrl}?qr=${newToken}`,
+    qrDataUrl,
+    version: newVersion,
+  });
+});
+
+router.get('/:weddingId/qr/png', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = db
+    .prepare('SELECT id, slug FROM weddings WHERE id = ?')
+    .get(String(req.params.weddingId)) as { id: string; slug: string } | undefined;
+  if (!wedding) {
+    res.status(404).json({ error: 'Wedding not found' });
+    return;
+  }
+  const qr = db
+    .prepare('SELECT qr_token FROM qr_codes WHERE wedding_id = ? AND is_active = 1 ORDER BY version DESC LIMIT 1')
+    .get(wedding.id) as { qr_token: string } | undefined;
+
+  const origin = req.headers.origin || env.appUrl;
+  const url = `${origin}/w/${wedding.slug}${qr ? `?qr=${qr.qr_token}` : ''}`;
+  const buffer = await QRCode.toBuffer(url, {
+    width: 1000,
+    margin: 3,
+    color: { dark: '#702D3A', light: '#FFFFFF' },
+  });
+
+  res.setHeader('Content-Type', 'image/png');
+  res.setHeader('Content-Disposition', `attachment; filename="wedding-qr-${wedding.slug}.png"`);
+  res.send(buffer);
+});
+
+router.get('/:weddingId/qr/poster-pdf', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = db
+    .prepare('SELECT * FROM weddings WHERE id = ?')
+    .get(String(req.params.weddingId)) as
+    | {
+        id: string;
+        slug: string;
+        wedding_code: string;
+        bride_name: string;
+        groom_name: string;
+        wedding_date: string;
+        venue: string;
+        city: string;
+      }
+    | undefined;
+
+  if (!wedding) {
+    res.status(404).json({ error: 'Wedding not found' });
+    return;
+  }
+
+  const qr = db
+    .prepare('SELECT qr_token FROM qr_codes WHERE wedding_id = ? AND is_active = 1 ORDER BY version DESC LIMIT 1')
+    .get(wedding.id) as { qr_token: string } | undefined;
+
+  const origin = req.headers.origin || env.appUrl;
+  const publicUrl = `${origin}/w/${wedding.slug}`;
+  const qrBuffer = await QRCode.toBuffer(`${publicUrl}${qr ? `?qr=${qr.qr_token}` : ''}`, {
+    width: 650,
+    margin: 2,
+    color: { dark: '#702D3A', light: '#FFFFFF' },
+  });
+
+  const doc = new PDFDocument({ size: 'A4', margin: 40 });
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="wedding-qr-poster-${wedding.slug}.pdf"`);
+  doc.pipe(res);
+
+  // Warm Ivory Page Background
+  doc.rect(0, 0, doc.page.width, doc.page.height).fill('#FAF7F0');
+
+  // Double Gold Frame
+  doc.lineWidth(3).strokeColor('#C6A15B').rect(24, 24, doc.page.width - 48, doc.page.height - 48).stroke();
+  doc.lineWidth(1).strokeColor('#702D3A').rect(34, 34, doc.page.width - 68, doc.page.height - 68).stroke();
+
+  doc.fillColor('#702D3A').font('Helvetica-Bold').fontSize(13).text('WEDDING BOOK', 0, 68, {
+    align: 'center',
+    characterSpacing: 4,
+  });
+
+  doc.fillColor('#C6A15B').font('Times-Italic').fontSize(20).text('Your Presence Makes Our Day Special!', 60, 112, {
+    align: 'center',
+  });
+
+  doc.fillColor('#292525').font('Times-Bold').fontSize(42).text(
+    `${wedding.groom_name}  &  ${wedding.bride_name}`,
+    60,
+    158,
+    { align: 'center' }
+  );
+
+  doc.fillColor('#5D5555').font('Helvetica').fontSize(13).text(
+    `${wedding.wedding_date}  •  ${wedding.venue}, ${wedding.city}`,
+    60,
+    218,
+    { align: 'center' }
+  );
+
+  // White Card behind QR
+  const cardW = 330;
+  const cardX = (doc.page.width - cardW) / 2;
+  doc.roundedRect(cardX, 260, cardW, 370, 18).fillAndStroke('#FFFFFF', '#C6A15B');
+
+  doc.image(qrBuffer, cardX + 35, 285, { width: 260, height: 260 });
+
+  doc.fillColor('#702D3A').font('Helvetica-Bold').fontSize(16).text('Scan Here to Register Your Gift', cardX, 560, {
+    width: cardW,
+    align: 'center',
+  });
+
+  doc.fillColor('#5D5555').font('Helvetica').fontSize(10).text(
+    'UPI Blessings  •  Physical Gift Registration  •  Gift Photos',
+    cardX,
+    588,
+    { width: cardW, align: 'center' }
+  );
+
+  doc.fillColor('#702D3A').font('Helvetica-Bold').fontSize(11).text(publicUrl, 60, 670, {
+    align: 'center',
+  });
+
+  doc.fillColor('#5D5555').font('Helvetica').fontSize(10).text(
+    `Wedding ID: ${wedding.wedding_code}  •  "Every Gift Has a Story. Every Memory Deserves a Place."`,
+    60,
+    740,
+    { align: 'center' }
+  );
+
+  doc.end();
+});
+
+// Family Access Management
+router.get('/:weddingId/members', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
+  const members = db
+    .prepare(
+      `SELECT wm.id, wm.invited_email, wm.role, wm.status, wm.created_at,
+              u.full_name, u.mobile
+       FROM wedding_members wm
+       LEFT JOIN users u ON u.id = wm.user_id
+       WHERE wm.wedding_id = ?
+       ORDER BY wm.created_at ASC`
+    )
+    .all(String(req.params.weddingId));
+  res.json({ members });
+});
+
+router.post('/:weddingId/members', requireAuth, requireWeddingAccess('admin'), (req: AuthedRequest, res) => {
+  const weddingId = String(req.params.weddingId);
+  const schema = z.object({
+    email: z.string().trim().email('Valid email address required'),
+    role: z.enum(['admin', 'viewer']),
+  });
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid member invite' });
+    return;
+  }
+
+  const invitedEmail = parsed.data.email.toLowerCase();
+  const existingUser = db
+    .prepare('SELECT id, full_name FROM users WHERE LOWER(email) = ?')
+    .get(invitedEmail) as { id: string; full_name: string } | undefined;
+
+  const existingMember = db
+    .prepare('SELECT id, role FROM wedding_members WHERE wedding_id = ? AND LOWER(invited_email) = ?')
+    .get(weddingId, invitedEmail) as { id: string; role: string } | undefined;
+
+  if (existingMember?.role === 'owner') {
+    res.status(400).json({ error: 'Cannot modify the primary wedding owner.' });
+    return;
+  }
+
+  if (existingMember) {
+    db.prepare(`
+      UPDATE wedding_members SET role = ?, status = 'active', user_id = COALESCE(user_id, ?)
+      WHERE id = ?
+    `).run(parsed.data.role, existingUser?.id ?? null, existingMember.id);
+  } else {
+    db.prepare(`
+      INSERT INTO wedding_members (id, wedding_id, user_id, invited_email, role, status, invited_by)
+      VALUES (?, ?, ?, ?, ?, 'active', ?)
+    `).run(
+      generateId('wm'),
+      weddingId,
+      existingUser?.id ?? null,
+      invitedEmail,
+      parsed.data.role,
+      req.user!.id
+    );
+  }
+
+  db.prepare(`
+    INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
+    VALUES (?, ?, ?, ?, ?, 'family')
+  `).run(
+    generateId('notif'),
+    weddingId,
+    existingUser?.id ?? req.user!.id,
+    'Family Member Invited',
+    `${invitedEmail} was granted ${parsed.data.role} access to this wedding book.`
+  );
+
+  const members = db
+    .prepare(
+      `SELECT wm.id, wm.invited_email, wm.role, wm.status, wm.created_at, u.full_name, u.mobile
+       FROM wedding_members wm LEFT JOIN users u ON u.id = wm.user_id
+       WHERE wm.wedding_id = ? ORDER BY wm.created_at ASC`
+    )
+    .all(weddingId);
+  res.status(201).json({ members });
+});
+
+router.delete('/:weddingId/members/:memberId', requireAuth, requireWeddingAccess('admin'), (req, res) => {
+  const member = db
+    .prepare('SELECT id, role FROM wedding_members WHERE id = ? AND wedding_id = ?')
+    .get(String(req.params.memberId), String(req.params.weddingId)) as { id: string; role: string } | undefined;
+
+  if (!member) {
+    res.status(404).json({ error: 'Member not found' });
+    return;
+  }
+  if (member.role === 'owner') {
+    res.status(400).json({ error: 'Owner access cannot be revoked.' });
+    return;
+  }
+
+  db.prepare("UPDATE wedding_members SET status = 'revoked' WHERE id = ?").run(member.id);
+  res.json({ ok: true });
+});
+
+export default router;

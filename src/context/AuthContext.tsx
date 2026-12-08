@@ -1,0 +1,122 @@
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { apiFetch } from '../lib/api';
+import { Language } from '../i18n/translations';
+
+export interface User {
+  id: string;
+  email: string;
+  mobile: string;
+  role: 'couple' | 'family_admin' | 'family_viewer' | 'admin';
+  bride_name: string;
+  groom_name: string;
+  full_name: string;
+}
+
+export interface Wedding {
+  id: string;
+  wedding_code: string;
+  slug: string;
+  owner_user_id: string;
+  bride_name: string;
+  groom_name: string;
+  wedding_date: string;
+  venue: string;
+  city: string;
+  welcome_message: string;
+  cover_photo_url: string | null;
+  couple_photo_url: string | null;
+  upi_id: string | null;
+  upi_payee_name: string | null;
+  upi_note: string | null;
+  subscription_tier: 'starter' | 'royal' | 'heritage';
+  status: 'active' | 'suspended' | 'archived';
+  is_demo: number;
+  access_role?: 'owner' | 'admin' | 'viewer';
+}
+
+interface AuthContextValue {
+  user: User | null;
+  weddings: Wedding[];
+  activeWedding: Wedding | null;
+  setActiveWeddingId: (id: string) => void;
+  loading: boolean;
+  language: Language;
+  setLanguage: (lang: Language) => void;
+  refreshSession: () => Promise<void>;
+  logout: () => Promise<void>;
+}
+
+const AuthContext = createContext<AuthContextValue | null>(null);
+
+export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const [user, setUser] = useState<User | null>(null);
+  const [weddings, setWeddings] = useState<Wedding[]>([]);
+  const [activeWeddingId, setActiveWeddingId] = useState<string>('');
+  const [loading, setLoading] = useState<boolean>(true);
+  const [language, setLanguage] = useState<Language>(() => {
+    const saved = localStorage.getItem('wb_lang');
+    return saved === 'ml' || saved === 'hi' ? saved : 'en';
+  });
+
+  const handleSetLanguage = (lang: Language) => {
+    setLanguage(lang);
+    localStorage.setItem('wb_lang', lang);
+  };
+
+  const refreshSession = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ user: User; weddings: Wedding[] }>('/api/auth/me');
+      setUser(data.user);
+      setWeddings(data.weddings || []);
+      if (data.weddings?.length) {
+        setActiveWeddingId((prev) =>
+          prev && data.weddings.some((w) => w.id === prev) ? prev : data.weddings[0].id
+        );
+      }
+    } catch {
+      setUser(null);
+      setWeddings([]);
+      setActiveWeddingId('');
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshSession();
+  }, [refreshSession]);
+
+  const logout = async () => {
+    await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    setUser(null);
+    setWeddings([]);
+    setActiveWeddingId('');
+  };
+
+  const activeWedding =
+    weddings.find((w) => w.id === activeWeddingId) || weddings[0] || null;
+
+  return (
+    <AuthContext.Provider
+      value={{
+        user,
+        weddings,
+        activeWedding,
+        setActiveWeddingId,
+        loading,
+        language,
+        setLanguage: handleSetLanguage,
+        refreshSession,
+        logout,
+      }}
+    >
+      {children}
+    </AuthContext.Provider>
+  );
+};
+
+export function useAuth() {
+  const ctx = useContext(AuthContext);
+  if (!ctx) throw new Error('useAuth must be used inside AuthProvider');
+  return ctx;
+}
