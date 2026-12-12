@@ -7,7 +7,7 @@ import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
 import { env } from './config/env.js';
-import { initDatabase } from './db/database.js';
+import { ensureDatabaseReady } from './db/database.js';
 import { ensureSupabaseAdminSeed } from './services/supabaseSeed.js';
 import authRoutes from './routes/auth.js';
 import weddingRoutes from './routes/weddings.js';
@@ -18,12 +18,23 @@ import reportRoutes from './routes/reports.js';
 import adminRoutes from './routes/admin.js';
 import cardRoutes from './routes/cards.js';
 
-initDatabase();
-ensureSupabaseAdminSeed().catch((err) =>
-  console.warn('Supabase seed skipped:', err instanceof Error ? err.message : err)
-);
-
 export const app = express();
+
+let supabaseSeeded = false;
+app.use(async (_req, _res, next) => {
+  try {
+    await ensureDatabaseReady();
+    if (!supabaseSeeded) {
+      supabaseSeeded = true;
+      ensureSupabaseAdminSeed().catch((err) =>
+        console.warn('Supabase seed skipped:', err instanceof Error ? err.message : err)
+      );
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+});
 
 app.set('trust proxy', 1);
 

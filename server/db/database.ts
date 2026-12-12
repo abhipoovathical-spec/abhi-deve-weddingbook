@@ -1,9 +1,19 @@
-import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { env } from '../config/env.js';
+
+export interface StatementLike {
+  get(...params: unknown[]): unknown;
+  all(...params: unknown[]): unknown[];
+  run(...params: unknown[]): unknown;
+}
+
+export interface DbLike {
+  exec(sql: string): void;
+  prepare(sql: string): StatementLike;
+}
 
 fs.mkdirSync(env.dataDir, { recursive: true });
 fs.mkdirSync(path.join(env.uploadsDir, 'gifts'), { recursive: true });
@@ -11,12 +21,107 @@ fs.mkdirSync(path.join(env.uploadsDir, 'weddings'), { recursive: true });
 fs.mkdirSync(path.join(env.uploadsDir, 'screenshots'), { recursive: true });
 
 const dbPath = path.join(env.dataDir, 'weddingbook.db');
-export const db = new DatabaseSync(dbPath);
 
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec('PRAGMA journal_mode = WAL;');
+let activeDb: DbLike | null = null;
+let readyPromise: Promise<void> | null = null;
 
-export function initDatabase(): void {
+function createSqlJsAdapter(SQL: { Database: new (data?: Uint8Array) => unknown }): DbLike {
+  const existingBytes = fs.existsSync(dbPath) ? new Uint8Array(fs.readFileSync(dbPath)) : undefined;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  const sqlDb = new SQL.Database(existingBytes) as any;
+
+  const persist = () => {
+    try {
+      const data = sqlDb.export() as Uint8Array;
+      fs.writeFileSync(dbPath, Buffer.from(data));
+    } catch {
+      // Ignore write errors in read-only edge cases
+    }
+  };
+
+  return {
+    exec(sql: string) {
+      sqlDb.run(sql);
+      persist();
+    },
+    prepare(sql: string): StatementLike {
+      return {
+        get(...params: unknown[]) {
+          const stmt = sqlDb.prepare(sql);
+          try {
+            if (params.length > 0) stmt.bind(params);
+            if (!stmt.step()) return undefined;
+            return stmt.getAsObject();
+          } finally {
+            stmt.free();
+          }
+        },
+        all(...params: unknown[]) {
+          const stmt = sqlDb.prepare(sql);
+          const rows: unknown[] = [];
+          try {
+            if (params.length > 0) stmt.bind(params);
+            while (stmt.step()) {
+              rows.push(stmt.getAsObject());
+            }
+            return rows;
+          } finally {
+            stmt.free();
+          }
+        },
+        run(...params: unknown[]) {
+          sqlDb.run(sql, params);
+          persist();
+          return { changes: sqlDb.getRowsModified?.() ?? 1 };
+        },
+      };
+    },
+  };
+}
+
+export const db: DbLike = {
+  exec(sql: string) {
+    if (!activeDb) throw new Error('Database not initialized yet.');
+    activeDb.exec(sql);
+  },
+  prepare(sql: string) {
+    if (!activeDb) throw new Error('Database not initialized yet.');
+    return activeDb.prepare(sql);
+  },
+};
+
+export async function ensureDatabaseReady(): Promise<void> {
+  if (activeDb) return;
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      try {
+        const { DatabaseSync } = require('node:sqlite') as {
+          DatabaseSync: new (p: string) => DbLike;
+        };
+        const nativeDb = new DatabaseSync(dbPath);
+        nativeDb.exec('PRAGMA foreign_keys = ON;');
+        nativeDb.exec('PRAGMA journal_mode = WAL;');
+        activeDb = nativeDb;
+      } catch {
+        // Fallback for Node 20/22 runtimes without node:sqlite (e.g. Vercel Serverless)
+        const initSqlJs = require('sql.js') as (cfg?: {
+          locateFile?: (f: string) => string;
+        }) => Promise<{ Database: new (data?: Uint8Array) => unknown }>;
+        const wasmPath = require.resolve('sql.js/dist/sql-wasm.wasm');
+        const SQL = await initSqlJs({
+          locateFile: () => wasmPath,
+        });
+        const adapter = createSqlJsAdapter(SQL);
+        adapter.exec('PRAGMA foreign_keys = ON;');
+        activeDb = adapter;
+      }
+      initSchemaAndAdmin();
+    })();
+  }
+  await readyPromise;
+}
+
+export function initSchemaAndAdmin(): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id TEXT PRIMARY KEY,
@@ -211,7 +316,6 @@ export function initDatabase(): void {
 }
 
 function cleanupDemoAndSeedAdmin(): void {
-  // Remove any previously seeded demo accounts and demo wedding records
   db.prepare('DELETE FROM gift_photos WHERE is_demo = 1').run();
   db.prepare('DELETE FROM payments WHERE is_demo = 1').run();
   db.prepare('DELETE FROM gifts WHERE is_demo = 1').run();
@@ -221,7 +325,6 @@ function cleanupDemoAndSeedAdmin(): void {
   db.prepare("DELETE FROM reported_issues WHERE id = 'issue-demo-01'").run();
   db.prepare("DELETE FROM users WHERE email IN ('admin@weddingbook.in', 'rahul.priya@weddingbook.in')").run();
 
-  // Ensure the real Platform Admin account exists with bcrypt-hashed password
   const adminEmail = 'abhipvkl@gmail.com';
   const adminHash = bcrypt.hashSync('10082006', 10);
   const existingAdmin = db
@@ -235,8 +338,8 @@ function cleanupDemoAndSeedAdmin(): void {
     `).run(
       'user-admin-real',
       'Platform',
-      'Admin',
-      'ABHINAND (Admin)',
+      'Owner',
+      'ABHINAND (Owner & Admin)',
       adminEmail,
       '9847000001',
       adminHash
