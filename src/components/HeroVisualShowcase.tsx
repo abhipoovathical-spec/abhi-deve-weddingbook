@@ -61,27 +61,30 @@ export const HeroVisualShowcase: React.FC = () => {
             {t(language, 'heroDesc')}
           </p>
 
-          <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+          <div className="mt-8 flex flex-col items-center gap-3.5 sm:gap-4">
             <Link
               to="/register"
-              className="group inline-flex items-center gap-2 rounded-full border border-[#667765] bg-[#667765] px-7 py-3.5 text-xs font-semibold uppercase tracking-[0.16em] text-white shadow-sage transition duration-300 hover:-translate-y-0.5 hover:bg-[#777B55] hover:border-[#777B55]"
+              className="group inline-flex items-center justify-center gap-2 rounded-full border border-[#667765] bg-[#667765] px-8 py-3.5 text-xs font-semibold uppercase tracking-[0.16em] text-white shadow-sage transition duration-300 hover:-translate-y-0.5 hover:border-[#777B55] hover:bg-[#777B55]"
             >
               {t(language, 'createBookBtn')}
               <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
             </Link>
-            <a
-              href="#how-it-works"
-              className="inline-flex items-center gap-2 rounded-full border border-[#E4DFD2] bg-white px-6 py-3.5 text-xs font-semibold uppercase tracking-[0.16em] text-[#34372F] shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-[#899889] hover:text-[#667765]"
-            >
-              {t(language, 'exploreBtn')}
-            </a>
-            <Link
-              to="/login"
-              className="inline-flex items-center gap-2 rounded-full border border-[#C5AD82] bg-[#F1EEE5] px-5 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#34372F] transition duration-300 hover:-translate-y-0.5 hover:bg-white"
-            >
-              <QrCode className="h-4 w-4 text-[#667765]" />
-              Couple &amp; Admin Login
-            </Link>
+
+            <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+              <a
+                href="#how-it-works"
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-[#E4DFD2] bg-white px-6 py-3 text-xs font-semibold uppercase tracking-[0.16em] text-[#34372F] shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-[#899889] hover:text-[#667765]"
+              >
+                {t(language, 'exploreBtn')}
+              </a>
+              <Link
+                to="/login"
+                className="inline-flex items-center justify-center gap-2 rounded-full border border-[#C5AD82] bg-[#F1EEE5] px-6 py-3 text-xs font-semibold uppercase tracking-[0.14em] text-[#34372F] transition duration-300 hover:-translate-y-0.5 hover:bg-white"
+              >
+                <QrCode className="h-4 w-4 text-[#667765]" />
+                Couple &amp; Admin Login
+              </Link>
+            </div>
           </div>
         </motion.div>
 
