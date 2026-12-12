@@ -3,6 +3,11 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { isRazorpayConfigured } from '../config/env.js';
 import { uploadGiftPhotos } from '../middleware/upload.js';
+import {
+  validateEmailAuthenticity,
+  validatePhoneAuthenticity,
+  validatePlaceAuthenticity,
+} from '../utils/validators.js';
 
 const router = Router();
 
@@ -92,6 +97,16 @@ router.post(
     }
 
     const data = parsed.data;
+    const addrCheck = validatePlaceAuthenticity(data.address, 'Address / Place', false);
+    if (!addrCheck.ok) {
+      res.status(400).json({ error: addrCheck.error });
+      return;
+    }
+    const phoneCheck = validatePhoneAuthenticity(data.mobile, false);
+    if (!phoneCheck.ok) {
+      res.status(400).json({ error: phoneCheck.error });
+      return;
+    }
     const estNum =
       data.estimatedValue && !Number.isNaN(Number(data.estimatedValue)) && Number(data.estimatedValue) > 0
         ? Number(data.estimatedValue)
@@ -159,7 +174,42 @@ router.post(
   }
 );
 
-router.post('/issues', (req, res) => {
+router.post('/verify-contact', async (req, res) => {
+  const { email, mobile, place, placeLabel } = (req.body || {}) as {
+    email?: string;
+    mobile?: string;
+    place?: string;
+    placeLabel?: string;
+  };
+
+  if (typeof email === 'string' && email.trim()) {
+    const emailRes = await validateEmailAuthenticity(email);
+    if (!emailRes.ok) {
+      res.status(400).json({ field: 'email', ok: false, error: emailRes.error });
+      return;
+    }
+  }
+
+  if (typeof mobile === 'string' && mobile.trim()) {
+    const phoneRes = validatePhoneAuthenticity(mobile, false);
+    if (!phoneRes.ok) {
+      res.status(400).json({ field: 'mobile', ok: false, error: phoneRes.error });
+      return;
+    }
+  }
+
+  if (typeof place === 'string' && place.trim()) {
+    const placeRes = validatePlaceAuthenticity(place, placeLabel || 'Place / Address', false);
+    if (!placeRes.ok) {
+      res.status(400).json({ field: 'place', ok: false, error: placeRes.error });
+      return;
+    }
+  }
+
+  res.json({ ok: true });
+});
+
+router.post('/issues', async (req, res) => {
   const schema = z.object({
     weddingCode: z.string().trim().max(40).optional(),
     reporterEmail: z.string().trim().email('Valid email required'),
@@ -170,6 +220,12 @@ router.post('/issues', (req, res) => {
   const parsed = schema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid issue report' });
+    return;
+  }
+
+  const emailCheck = await validateEmailAuthenticity(parsed.data.reporterEmail);
+  if (!emailCheck.ok) {
+    res.status(400).json({ error: emailCheck.error });
     return;
   }
 

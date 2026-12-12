@@ -3,6 +3,10 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { AuthedRequest, requireAuth } from '../middleware/auth.js';
+import {
+  validatePhoneAuthenticity,
+  validatePlaceAuthenticity,
+} from '../utils/validators.js';
 
 const router = Router();
 
@@ -100,6 +104,21 @@ router.post('/', requireAuth, (req: AuthedRequest, res) => {
   }
 
   const data = parsed.data;
+  const venueCheck = validatePlaceAuthenticity(data.venueName, 'Venue Name', true);
+  if (!venueCheck.ok) {
+    res.status(400).json({ error: venueCheck.error });
+    return;
+  }
+  const addrCheck = validatePlaceAuthenticity(data.venueAddress, 'Venue Address', true);
+  if (!addrCheck.ok) {
+    res.status(400).json({ error: addrCheck.error });
+    return;
+  }
+  const rsvpCheck = validatePhoneAuthenticity(data.rsvpPhone, false);
+  if (!rsvpCheck.ok) {
+    res.status(400).json({ error: rsvpCheck.error });
+    return;
+  }
   const id = generateId('card');
   const slug = buildCardSlug(data.groomName, data.brideName);
 
@@ -159,6 +178,21 @@ router.put('/:cardId', requireAuth, (req: AuthedRequest, res) => {
   }
 
   const data = parsed.data;
+  const venueCheck = validatePlaceAuthenticity(data.venueName, 'Venue Name', true);
+  if (!venueCheck.ok) {
+    res.status(400).json({ error: venueCheck.error });
+    return;
+  }
+  const addrCheck = validatePlaceAuthenticity(data.venueAddress, 'Venue Address', true);
+  if (!addrCheck.ok) {
+    res.status(400).json({ error: addrCheck.error });
+    return;
+  }
+  const rsvpCheck = validatePhoneAuthenticity(data.rsvpPhone, false);
+  if (!rsvpCheck.ok) {
+    res.status(400).json({ error: rsvpCheck.error });
+    return;
+  }
   db.prepare(`
     UPDATE wedding_cards
     SET groom_name = ?, bride_name = ?, marriage_date = ?, wedding_time = ?,

@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { checkPhoneClient, checkPlaceClient } from '../lib/validators';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../i18n/translations';
 import { LanguageSelector } from '../components/LanguageSelector';
@@ -131,6 +132,16 @@ export const GuestWeddingPage: React.FC = () => {
     setFormError('');
     if (!fullName.trim() || fullName.trim().length < 2) {
       setFormError('Please enter your Full Name.');
+      return;
+    }
+    const addrErr = checkPlaceClient(address, 'Address / Place', false);
+    if (addrErr) {
+      setFormError(addrErr);
+      return;
+    }
+    const phoneErr = checkPhoneClient(mobile, false);
+    if (phoneErr) {
+      setFormError(phoneErr);
       return;
     }
     if (!activeAmount || Number.isNaN(activeAmount) || activeAmount < 1) {
@@ -267,6 +278,16 @@ export const GuestWeddingPage: React.FC = () => {
     setFormError('');
     if (!fullName.trim() || fullName.trim().length < 2) {
       setFormError('Please enter your Full Name.');
+      return;
+    }
+    const addrErr = checkPlaceClient(address, 'Address / Place', false);
+    if (addrErr) {
+      setFormError(addrErr);
+      return;
+    }
+    const phoneErr = checkPhoneClient(mobile, false);
+    if (phoneErr) {
+      setFormError(phoneErr);
       return;
     }
     if (!giftName.trim() || giftName.trim().length < 2) {

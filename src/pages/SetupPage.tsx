@@ -4,6 +4,7 @@ import { Calendar, Camera, CheckCircle2, IndianRupee, MapPin, Sparkles } from 'l
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { apiFetch } from '../lib/api';
+import { checkPlaceClient } from '../lib/validators';
 
 export const SetupPage: React.FC = () => {
   const { user, loading: authLoading, refreshSession } = useAuth();
@@ -46,6 +47,16 @@ export const SetupPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const venueErr = checkPlaceClient(form.venue, 'Wedding Venue', true);
+    if (venueErr) {
+      setError(venueErr);
+      return;
+    }
+    const cityErr = checkPlaceClient(form.city, 'City', true);
+    if (cityErr) {
+      setError(cityErr);
+      return;
+    }
     setSubmitting(true);
 
     try {

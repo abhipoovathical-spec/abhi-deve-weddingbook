@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookHeart, Heart, ShieldCheck } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { checkEmailClient, checkPhoneClient } from '../lib/validators';
 import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { BotanicalCorner } from '../components/BotanicalDecor';
@@ -23,12 +24,26 @@ export const RegisterPage: React.FC = () => {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const emailErr = checkEmailClient(form.email);
+    if (emailErr) {
+      setError(emailErr);
+      return;
+    }
+    const phoneErr = checkPhoneClient(form.mobile, true);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     if (form.password !== form.confirmPassword) {
       setError('Passwords do not match.');
       return;
     }
     setLoading(true);
     try {
+      await apiFetch('/api/public/verify-contact', {
+        method: 'POST',
+        body: JSON.stringify({ email: form.email, mobile: form.mobile }),
+      });
       await apiFetch('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(form),

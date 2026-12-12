@@ -5,6 +5,10 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { env, isRazorpayConfigured } from '../config/env.js';
 import { uploadScreenshot } from '../middleware/upload.js';
+import {
+  validatePhoneAuthenticity,
+  validatePlaceAuthenticity,
+} from '../utils/validators.js';
 
 const router = Router();
 
@@ -34,6 +38,16 @@ router.post('/create-order', async (req, res) => {
   }
 
   const data = parsed.data;
+  const addrCheck = validatePlaceAuthenticity(data.address, 'Address / Place', false);
+  if (!addrCheck.ok) {
+    res.status(400).json({ error: addrCheck.error });
+    return;
+  }
+  const phoneCheck = validatePhoneAuthenticity(data.mobile, false);
+  if (!phoneCheck.ok) {
+    res.status(400).json({ error: phoneCheck.error });
+    return;
+  }
   const wedding = db
     .prepare('SELECT id, wedding_code, groom_name, bride_name, status, upi_id FROM weddings WHERE slug = ?')
     .get(data.slug) as

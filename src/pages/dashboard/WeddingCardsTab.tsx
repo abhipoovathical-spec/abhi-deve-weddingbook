@@ -15,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
+import { checkPhoneClient, checkPlaceClient } from '../../lib/validators';
 import { useAuth } from '../../context/AuthContext';
 import { Navbar } from '../../components/Navbar';
 
@@ -120,6 +121,21 @@ export const WeddingCardsTab: React.FC<{ standalone?: boolean }> = ({ standalone
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const venueErr = checkPlaceClient(form.venueName, 'Venue Name', true);
+    if (venueErr) {
+      setError(venueErr);
+      return;
+    }
+    const addrErr = checkPlaceClient(form.venueAddress, 'Venue Address / City', true);
+    if (addrErr) {
+      setError(addrErr);
+      return;
+    }
+    const phoneErr = checkPhoneClient(form.rsvpPhone, false);
+    if (phoneErr) {
+      setError(phoneErr);
+      return;
+    }
     setSaving(true);
     try {
       const cleanSchedule = schedule.filter((s) => s.title.trim() && s.time.trim());

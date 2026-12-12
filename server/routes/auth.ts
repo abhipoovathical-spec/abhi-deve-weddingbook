@@ -4,6 +4,10 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import {
+  validateEmailAuthenticity,
+  validatePhoneAuthenticity,
+} from '../utils/validators.js';
+import {
   AuthedRequest,
   clearSessionCookie,
   requireAuth,
@@ -35,7 +39,7 @@ const loginSchema = z.object({
   password: z.string().min(1, 'Password is required'),
 });
 
-router.post('/register', (req, res) => {
+router.post('/register', async (req, res) => {
   const parsed = registerSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid registration data' });
@@ -43,8 +47,21 @@ router.post('/register', (req, res) => {
   }
 
   const { brideName, groomName, email, mobile, password } = parsed.data;
-  const normalizedEmail = email.toLowerCase();
-  const normalizedMobile = mobile.replace(/\s+/g, '');
+
+  const emailCheck = await validateEmailAuthenticity(email);
+  if (!emailCheck.ok) {
+    res.status(400).json({ error: emailCheck.error });
+    return;
+  }
+
+  const phoneCheck = validatePhoneAuthenticity(mobile, true);
+  if (!phoneCheck.ok) {
+    res.status(400).json({ error: phoneCheck.error });
+    return;
+  }
+
+  const normalizedEmail = emailCheck.normalized;
+  const normalizedMobile = phoneCheck.normalized;
 
   const existing = db
     .prepare('SELECT id FROM users WHERE LOWER(email) = ? OR mobile = ?')

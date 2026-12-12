@@ -8,6 +8,10 @@ import { env } from '../config/env.js';
 import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
 import { uploadWeddingPhotos } from '../middleware/upload.js';
 import { getAccessibleWeddings } from './auth.js';
+import {
+  validateEmailAuthenticity,
+  validatePlaceAuthenticity,
+} from '../utils/validators.js';
 
 const router = Router();
 
@@ -67,6 +71,16 @@ router.post(
     }
 
     const data = parsed.data;
+    const venueCheck = validatePlaceAuthenticity(data.venue, 'Wedding Venue', true);
+    if (!venueCheck.ok) {
+      res.status(400).json({ error: venueCheck.error });
+      return;
+    }
+    const cityCheck = validatePlaceAuthenticity(data.city, 'City', true);
+    if (!cityCheck.ok) {
+      res.status(400).json({ error: cityCheck.error });
+      return;
+    }
     const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
     const coverFile = files.coverPhoto?.[0];
     const coupleFile = files.couplePhoto?.[0];
@@ -176,6 +190,16 @@ router.put(
       : existing.couple_photo_url;
 
     const data = parsed.data;
+    const venueCheck = validatePlaceAuthenticity(data.venue, 'Wedding Venue', true);
+    if (!venueCheck.ok) {
+      res.status(400).json({ error: venueCheck.error });
+      return;
+    }
+    const cityCheck = validatePlaceAuthenticity(data.city, 'City', true);
+    if (!cityCheck.ok) {
+      res.status(400).json({ error: cityCheck.error });
+      return;
+    }
     db.prepare(`
       UPDATE weddings
       SET bride_name = ?, groom_name = ?, wedding_date = ?, venue = ?, city = ?,
@@ -438,7 +462,7 @@ router.get('/:weddingId/members', requireAuth, requireWeddingAccess('viewer'), (
   res.json({ members });
 });
 
-router.post('/:weddingId/members', requireAuth, requireWeddingAccess('admin'), (req: AuthedRequest, res) => {
+router.post('/:weddingId/members', requireAuth, requireWeddingAccess('admin'), async (req: AuthedRequest, res) => {
   const weddingId = String(req.params.weddingId);
   const schema = z.object({
     email: z.string().trim().email('Valid email address required'),
@@ -450,7 +474,13 @@ router.post('/:weddingId/members', requireAuth, requireWeddingAccess('admin'), (
     return;
   }
 
-  const invitedEmail = parsed.data.email.toLowerCase();
+  const emailCheck = await validateEmailAuthenticity(parsed.data.email);
+  if (!emailCheck.ok) {
+    res.status(400).json({ error: emailCheck.error });
+    return;
+  }
+
+  const invitedEmail = emailCheck.normalized;
   const existingUser = db
     .prepare('SELECT id, full_name FROM users WHERE LOWER(email) = ?')
     .get(invitedEmail) as { id: string; full_name: string } | undefined;
