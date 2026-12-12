@@ -5,7 +5,7 @@ import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-r
 import { apiFetch } from '../lib/api';
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
-import { BotanicalCorner } from '../components/BotanicalDecor';
+import { BotanicalCorner, BotanicalDivider } from '../components/BotanicalDecor';
 import { LUXURY_EASE } from '../components/PageTransition';
 
 export const LoginPage: React.FC = () => {
@@ -93,58 +93,27 @@ export const LoginPage: React.FC = () => {
             <div className="relative">
               <div className="inline-flex items-center gap-2 rounded-full border border-[#C5AD82]/60 bg-white/10 px-3.5 py-1 text-xs font-medium text-[#F8F6EF] backdrop-blur-sm">
                 <Lock className="h-3.5 w-3.5 text-[#C5AD82]" />
-                Private Couple &amp; Admin Access Only
+                Private Couple &amp; Admin Access
               </div>
               <h1 className="font-cormorant mt-6 text-4xl font-semibold sm:text-5xl">
                 Welcome Back to Your Wedding Book
               </h1>
               <p className="mt-3 text-sm leading-relaxed text-[#F1EEE5]/90">
                 Sign in with your registered email or mobile number to manage guest records, verify
-                UPI contributions, view gift photos, or administer platform accounts.
+                UPI contributions, design animated wedding cards, or administer platform accounts.
               </p>
             </div>
 
-            {/* Clearly labeled Demo Credentials for testing */}
-            <div className="relative mt-8 rounded-2xl border border-white/20 bg-[#34372F]/25 p-5 text-xs backdrop-blur-md">
+            <div className="relative mt-10 rounded-2xl border border-white/20 bg-white/10 p-5 text-xs backdrop-blur-md">
               <p className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[#C5AD82]">
-                <Sparkles className="h-3.5 w-3.5" /> Demo Accounts (Sample Development Data)
+                <Sparkles className="h-3.5 w-3.5" /> Every Gift Has a Story
               </p>
-              <div className="mt-3 space-y-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier('rahul.priya@weddingbook.in');
-                    setPassword('');
-                  }}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-left transition hover:bg-white/20"
-                >
-                  <span className="min-w-0 flex-1">
-                    <strong className="block text-white">Couple Demo: Rahul &amp; Priya</strong>
-                    <span className="block break-all text-[#F1EEE5]/80">
-                      rahul.priya@weddingbook.in
-                    </span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-[#C5AD82] px-2.5 py-0.5 text-[10px] font-bold text-[#34372F]">
-                    Fill Email
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setIdentifier('admin@weddingbook.in');
-                    setPassword('');
-                  }}
-                  className="flex w-full items-center justify-between gap-2 rounded-xl bg-white/10 px-3 py-2 text-left transition hover:bg-white/20"
-                >
-                  <span className="min-w-0 flex-1">
-                    <strong className="block text-white">Platform Admin Demo</strong>
-                    <span className="block break-all text-[#F1EEE5]/80">admin@weddingbook.in</span>
-                  </span>
-                  <span className="shrink-0 rounded-full bg-[#F8F6EF] px-2.5 py-0.5 text-[10px] font-bold text-[#34372F]">
-                    Fill Email
-                  </span>
-                </button>
-              </div>
+              <BotanicalDivider className="my-3" />
+              <ul className="space-y-2 text-[#F1EEE5]/90">
+                <li>• Server-verified UPI &amp; physical gift tracking</li>
+                <li>• Printable Wedding QR posters &amp; Excel/PDF exports</li>
+                <li>• Animated shareable Wedding Invitation Cards</li>
+              </ul>
             </div>
           </div>
 
@@ -155,7 +124,7 @@ export const LoginPage: React.FC = () => {
               <span className="font-display text-2xl font-semibold">Couple / Admin Sign In</span>
             </div>
             <p className="mt-1 text-xs text-[#77776F]">
-              Guests scanning a wedding QR never need to log in.
+              Guests scanning a wedding QR or opening an invitation card never need to log in.
             </p>
 
             <form onSubmit={submitLogin} className="mt-7 space-y-5">
@@ -170,7 +139,7 @@ export const LoginPage: React.FC = () => {
                     required
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder="rahul.priya@weddingbook.in or 9847001122"
+                    placeholder="Enter your email or mobile number"
                     className="w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] py-3 pl-10 pr-4 text-sm text-[#34372F] outline-none transition focus:border-[#899889] focus:bg-white"
                   />
                 </div>

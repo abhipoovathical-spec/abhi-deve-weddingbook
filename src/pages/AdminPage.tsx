@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   Activity,
   AlertTriangle,
@@ -8,6 +8,7 @@ import {
   Database,
   Lock,
   ShieldCheck,
+  Sparkles,
   Users,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -142,11 +143,20 @@ export const AdminPage: React.FC = () => {
             </h1>
           </div>
 
-          <div className="flex items-center gap-2 rounded-2xl border border-[#E4DFD2] bg-white px-4 py-2.5 text-xs text-[#77776F]">
-            <Lock className="h-4 w-4 text-[#667765]" />
-            <span>
-              Privacy Guard Active: Private guest PII &amp; gift ledgers are isolated to couple accounts.
-            </span>
+          <div className="flex flex-wrap items-center gap-3">
+            <Link
+              to="/cards"
+              className="inline-flex items-center gap-2 rounded-full bg-[#667765] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white shadow-sage transition hover:bg-[#777B55]"
+            >
+              <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+              Wedding Card Creator
+            </Link>
+            <div className="flex items-center gap-2 rounded-2xl border border-[#E4DFD2] bg-white px-4 py-2.5 text-xs text-[#77776F]">
+              <Lock className="h-4 w-4 text-[#667765]" />
+              <span>
+                Privacy Guard Active: Private guest PII &amp; gift ledgers are isolated to couple accounts.
+              </span>
+            </div>
           </div>
         </div>
 

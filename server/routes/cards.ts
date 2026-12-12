@@ -1,0 +1,209 @@
+import { Router } from 'express';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { db, generateId } from '../db/database.js';
+import { AuthedRequest, requireAuth } from '../middleware/auth.js';
+
+const router = Router();
+
+const scheduleItemSchema = z.object({
+  title: z.string().trim().min(1, 'Event name is required').max(100),
+  time: z.string().trim().min(1, 'Event time is required').max(60),
+  description: z.string().trim().max(240).optional().default(''),
+});
+
+const weddingCardSchema = z.object({
+  weddingId: z.string().trim().optional().nullable(),
+  groomName: z.string().trim().min(2, "Groom's name is required").max(80),
+  brideName: z.string().trim().min(2, "Bride's name is required").max(80),
+  marriageDate: z.string().trim().min(4, 'Marriage date is required').max(40),
+  weddingTime: z.string().trim().min(1, 'Wedding time is required').max(40),
+  venueName: z.string().trim().min(2, 'Venue name is required').max(160),
+  venueAddress: z.string().trim().min(2, 'Venue address is required').max(300),
+  mapsUrl: z
+    .string()
+    .trim()
+    .max(500)
+    .optional()
+    .default('')
+    .refine(
+      (val) => !val || val.startsWith('http://') || val.startsWith('https://'),
+      'Google Maps link must start with http:// or https://'
+    ),
+  schedule: z.array(scheduleItemSchema).max(12).optional().default([]),
+  invitationMessage: z.string().trim().min(5, 'Invitation message is required').max(1000),
+  rsvpPhone: z.string().trim().max(24).optional().default(''),
+  theme: z.enum(['royal_gold', 'floral_pastel', 'traditional']).default('royal_gold'),
+});
+
+function buildCardSlug(groom: string, bride: string): string {
+  const base =
+    `${groom}-${bride}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 40) || 'wedding-invite';
+  const suffix = crypto.randomBytes(2).toString('hex');
+  const candidate = `${base}-${suffix}`;
+  const exists = db.prepare('SELECT id FROM wedding_cards WHERE slug = ?').get(candidate);
+  return exists ? `${base}-${crypto.randomBytes(3).toString('hex')}` : candidate;
+}
+
+function serializeCard(row: Record<string, unknown>) {
+  let schedule: Array<{ title: string; time: string; description?: string }> = [];
+  try {
+    schedule = JSON.parse(String(row.schedule_json || '[]'));
+  } catch {
+    schedule = [];
+  }
+  return {
+    ...row,
+    schedule,
+  };
+}
+
+// Public route: anyone with /invite/:slug can view without logging in
+router.get('/public/:slug', (req, res) => {
+  const slug = String(req.params.slug || '').trim();
+  const card = db
+    .prepare('SELECT * FROM wedding_cards WHERE slug = ?')
+    .get(slug) as Record<string, unknown> | undefined;
+
+  if (!card) {
+    res.status(404).json({ error: 'Wedding invitation card not found.' });
+    return;
+  }
+
+  res.json({ card: serializeCard(card) });
+});
+
+// Protected routes: list cards created by current user (or all for admin)
+router.get('/', requireAuth, (req: AuthedRequest, res) => {
+  const user = req.user!;
+  const rows =
+    user.role === 'admin'
+      ? (db.prepare('SELECT * FROM wedding_cards ORDER BY created_at DESC').all() as Array<
+          Record<string, unknown>
+        >)
+      : (db
+          .prepare('SELECT * FROM wedding_cards WHERE user_id = ? ORDER BY created_at DESC')
+          .all(user.id) as Array<Record<string, unknown>>);
+
+  res.json({ cards: rows.map(serializeCard) });
+});
+
+router.post('/', requireAuth, (req: AuthedRequest, res) => {
+  const parsed = weddingCardSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid card details' });
+    return;
+  }
+
+  const data = parsed.data;
+  const id = generateId('card');
+  const slug = buildCardSlug(data.groomName, data.brideName);
+
+  db.prepare(`
+    INSERT INTO wedding_cards (
+      id, wedding_id, user_id, slug, groom_name, bride_name,
+      marriage_date, wedding_time, venue_name, venue_address, maps_url,
+      schedule_json, invitation_message, rsvp_phone, theme
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    id,
+    data.weddingId || null,
+    req.user!.id,
+    slug,
+    data.groomName,
+    data.brideName,
+    data.marriageDate,
+    data.weddingTime,
+    data.venueName,
+    data.venueAddress,
+    data.mapsUrl || null,
+    JSON.stringify(data.schedule),
+    data.invitationMessage,
+    data.rsvpPhone || null,
+    data.theme
+  );
+
+  const created = db.prepare('SELECT * FROM wedding_cards WHERE id = ?').get(id) as Record<
+    string,
+    unknown
+  >;
+  res.status(201).json({
+    card: serializeCard(created),
+    sharePath: `/invite/${slug}`,
+  });
+});
+
+router.put('/:cardId', requireAuth, (req: AuthedRequest, res) => {
+  const cardId = String(req.params.cardId);
+  const existing = db
+    .prepare('SELECT id, user_id FROM wedding_cards WHERE id = ?')
+    .get(cardId) as { id: string; user_id: string } | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Wedding card not found.' });
+    return;
+  }
+  if (existing.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    res.status(403).json({ error: 'You do not have permission to edit this wedding card.' });
+    return;
+  }
+
+  const parsed = weddingCardSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid card details' });
+    return;
+  }
+
+  const data = parsed.data;
+  db.prepare(`
+    UPDATE wedding_cards
+    SET groom_name = ?, bride_name = ?, marriage_date = ?, wedding_time = ?,
+        venue_name = ?, venue_address = ?, maps_url = ?, schedule_json = ?,
+        invitation_message = ?, rsvp_phone = ?, theme = ?, updated_at = datetime('now')
+    WHERE id = ?
+  `).run(
+    data.groomName,
+    data.brideName,
+    data.marriageDate,
+    data.weddingTime,
+    data.venueName,
+    data.venueAddress,
+    data.mapsUrl || null,
+    JSON.stringify(data.schedule),
+    data.invitationMessage,
+    data.rsvpPhone || null,
+    data.theme,
+    cardId
+  );
+
+  const updated = db.prepare('SELECT * FROM wedding_cards WHERE id = ?').get(cardId) as Record<
+    string,
+    unknown
+  >;
+  res.json({ card: serializeCard(updated) });
+});
+
+router.delete('/:cardId', requireAuth, (req: AuthedRequest, res) => {
+  const cardId = String(req.params.cardId);
+  const existing = db
+    .prepare('SELECT id, user_id FROM wedding_cards WHERE id = ?')
+    .get(cardId) as { id: string; user_id: string } | undefined;
+
+  if (!existing) {
+    res.status(404).json({ error: 'Wedding card not found.' });
+    return;
+  }
+  if (existing.user_id !== req.user!.id && req.user!.role !== 'admin') {
+    res.status(403).json({ error: 'You do not have permission to delete this wedding card.' });
+    return;
+  }
+
+  db.prepare('DELETE FROM wedding_cards WHERE id = ?').run(cardId);
+  res.json({ ok: true });
+});
+
+export default router;

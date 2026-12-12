@@ -41,6 +41,12 @@ const ReportsTab = lazy(() =>
 const SettingsTab = lazy(() =>
   import('./pages/dashboard/SettingsTab').then((m) => ({ default: m.SettingsTab }))
 );
+const WeddingCardsTab = lazy(() =>
+  import('./pages/dashboard/WeddingCardsTab').then((m) => ({ default: m.WeddingCardsTab }))
+);
+const InviteCardPage = lazy(() =>
+  import('./pages/InviteCardPage').then((m) => ({ default: m.InviteCardPage }))
+);
 const AdminPage = lazy(() => import('./pages/AdminPage').then((m) => ({ default: m.AdminPage })));
 
 const LuxuryLoader: React.FC = () => (
@@ -103,6 +109,22 @@ const AnimatedRoutes: React.FC = () => {
               </PageTransition>
             }
           />
+          <Route
+            path="/invite/:slug"
+            element={
+              <PageTransition>
+                <InviteCardPage />
+              </PageTransition>
+            }
+          />
+          <Route
+            path="/cards"
+            element={
+              <PageTransition>
+                <WeddingCardsTab standalone />
+              </PageTransition>
+            }
+          />
 
           <Route path="/dashboard" element={<DashboardLayout />}>
             <Route index element={<OverviewTab />} />
@@ -111,6 +133,7 @@ const AnimatedRoutes: React.FC = () => {
             <Route path="physical" element={<PhysicalGiftsTab />} />
             <Route path="photos" element={<PhotosGalleryTab />} />
             <Route path="qr" element={<QrCodeTab />} />
+            <Route path="cards" element={<WeddingCardsTab />} />
             <Route path="reports" element={<ReportsTab />} />
             <Route path="settings" element={<SettingsTab />} />
           </Route>

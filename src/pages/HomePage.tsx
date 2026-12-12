@@ -220,10 +220,10 @@ export const HomePage: React.FC = () => {
                   <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
                 </Link>
                 <Link
-                  to="/w/rahul-priya"
+                  to="/login"
                   className="inline-flex items-center gap-2 rounded-full border border-[#E4DFD2] bg-white px-6 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#34372F] transition duration-300 hover:border-[#899889] hover:text-[#667765]"
                 >
-                  Preview Guest Experience
+                  Couple Sign In
                 </Link>
               </div>
             </LuxuryReveal>

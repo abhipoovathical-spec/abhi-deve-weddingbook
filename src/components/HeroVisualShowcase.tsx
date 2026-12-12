@@ -76,11 +76,11 @@ export const HeroVisualShowcase: React.FC = () => {
               {t(language, 'exploreBtn')}
             </a>
             <Link
-              to="/w/rahul-priya"
+              to="/login"
               className="inline-flex items-center gap-2 rounded-full border border-[#C5AD82] bg-[#F1EEE5] px-5 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#34372F] transition duration-300 hover:-translate-y-0.5 hover:bg-white"
             >
               <QrCode className="h-4 w-4 text-[#667765]" />
-              Try Live Guest QR
+              Couple &amp; Admin Login
             </Link>
           </div>
         </motion.div>
@@ -135,10 +135,10 @@ export const HeroVisualShowcase: React.FC = () => {
                 </div>
               </div>
               <Link
-                to="/w/rahul-priya"
+                to="/register"
                 className="shrink-0 rounded-full border border-[#667765] bg-[#667765] px-3.5 py-1.5 text-[11px] font-semibold text-white transition hover:bg-[#777B55]"
               >
-                Open
+                Create
               </Link>
             </div>
           </div>

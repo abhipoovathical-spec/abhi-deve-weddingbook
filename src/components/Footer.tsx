@@ -94,8 +94,8 @@ export const Footer: React.FC = () => {
                 </Link>
               </li>
               <li>
-                <Link to="/w/rahul-priya" className="transition hover:text-[#C5AD82]">
-                  Guest QR Demo (Rahul &amp; Priya)
+                <Link to="/cards" className="transition hover:text-[#C5AD82]">
+                  Wedding Card Creator
                 </Link>
               </li>
               <li>

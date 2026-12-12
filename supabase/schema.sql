@@ -157,6 +157,27 @@ CREATE TABLE IF NOT EXISTS public.notifications (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
+-- 11. WEDDING CARDS (Animated Shareable Invitations)
+CREATE TABLE IF NOT EXISTS public.wedding_cards (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  wedding_id UUID REFERENCES public.weddings(id) ON DELETE SET NULL,
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  slug TEXT UNIQUE NOT NULL,
+  groom_name TEXT NOT NULL,
+  bride_name TEXT NOT NULL,
+  marriage_date DATE NOT NULL,
+  wedding_time TEXT NOT NULL,
+  venue_name TEXT NOT NULL,
+  venue_address TEXT NOT NULL,
+  maps_url TEXT,
+  schedule_json JSONB NOT NULL DEFAULT '[]'::jsonb,
+  invitation_message TEXT NOT NULL,
+  rsvp_phone TEXT,
+  theme TEXT NOT NULL DEFAULT 'royal_gold' CHECK (theme IN ('royal_gold', 'floral_pastel', 'traditional')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
 -- Indexes for performance
 CREATE INDEX IF NOT EXISTS idx_weddings_slug ON public.weddings(slug);
 CREATE INDEX IF NOT EXISTS idx_guests_wedding ON public.guests(wedding_id);

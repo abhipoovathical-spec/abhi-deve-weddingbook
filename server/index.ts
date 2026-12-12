@@ -1,3 +1,4 @@
+import 'dotenv/config';
 import express, { Request, Response, NextFunction } from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
@@ -14,6 +15,7 @@ import paymentRoutes, { RawBodyRequest } from './routes/payments.js';
 import dashboardRoutes from './routes/dashboard.js';
 import reportRoutes from './routes/reports.js';
 import adminRoutes from './routes/admin.js';
+import cardRoutes from './routes/cards.js';
 
 initDatabase();
 
@@ -73,6 +75,7 @@ app.use('/api/payments', publicSubmitLimiter, paymentRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/cards', cardRoutes);
 
 // Serve built client in production
 const clientDist = path.resolve(process.cwd(), 'dist');
