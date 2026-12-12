@@ -118,10 +118,10 @@ export const HomePage: React.FC = () => {
                   Royal Gold • Floral Pastel • Traditional
                 </p>
                 <div className="mx-auto mt-5 max-w-xs rounded-2xl border border-[#C5AD82]/60 bg-[#34372F]/25 p-6 backdrop-blur-md">
-                  <p className="font-cormorant text-3xl font-semibold">Arjun &amp; Meera</p>
+                  <p className="font-cormorant text-3xl font-semibold">Bride &amp; Groom</p>
                   <p className="mt-1 text-xs text-[#F1EEE5]/85">Wax-Sealed Curtain Reveal</p>
                   <div className="mx-auto mt-4 flex h-16 w-16 items-center justify-center rounded-full border-2 border-white/40 bg-[#C5AD82] font-cormorant text-sm font-bold text-[#34372F] shadow-lg">
-                    A &amp; M
+                    B &amp; G
                   </div>
                   <p className="mt-3 text-[11px] uppercase tracking-widest text-[#C5AD82]">
                     Tap Seal to Open

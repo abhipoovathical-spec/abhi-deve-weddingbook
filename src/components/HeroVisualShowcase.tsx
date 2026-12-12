@@ -99,23 +99,23 @@ export const HeroVisualShowcase: React.FC = () => {
 
             <div className="relative flex flex-wrap items-center justify-between gap-2 text-[10px] font-medium uppercase tracking-[0.2em] text-[#777B55] sm:tracking-[0.26em]">
               <span>Together With Their Families</span>
-              <span className="font-dashboard">WB-2026-0001</span>
+              <span className="font-dashboard">WB-2026-XXXX</span>
             </div>
 
             <div className="my-6 flex flex-col items-center text-center sm:my-7">
               <div className="relative w-full max-w-[290px] overflow-hidden rounded-t-full border border-[#E4DFD2] bg-[#F8F6EF] px-6 pb-7 pt-9 shadow-inner transition duration-500 hover:border-[#C5AD82] sm:px-9 sm:pb-8 sm:pt-11">
                 <p className="font-cormorant text-4xl font-semibold tracking-wide text-[#34372F] sm:text-5xl">
-                  Rahul
+                  Bride
                 </p>
                 <p className="font-cormorant my-1 text-3xl italic text-[#C5AD82]">&amp;</p>
                 <p className="font-cormorant text-4xl font-semibold tracking-wide text-[#34372F] sm:text-5xl">
-                  Priya
+                  Groom
                 </p>
                 <p className="font-dashboard mt-5 text-[11px] font-medium uppercase tracking-[0.24em] text-[#77776F]">
-                  18 . 12 . 2026
+                  DD . MM . YYYY
                 </p>
                 <p className="font-display mt-1 text-sm italic text-[#667765]">
-                  Le Meridien • Kochi, Kerala
+                  Your Wedding Venue • City
                 </p>
               </div>
             </div>
@@ -130,7 +130,7 @@ export const HeroVisualShowcase: React.FC = () => {
                     Scan to Register Your Gift
                   </p>
                   <p className="font-dashboard truncate text-[11px] text-[#77776F]">
-                    weddingbook.in/w/rahul-priya
+                    weddingbook.in/w/bride-groom
                   </p>
                 </div>
               </div>
@@ -160,27 +160,27 @@ export const HeroVisualShowcase: React.FC = () => {
                   </p>
                 </div>
 
-                {/* DM Sans Dashboard Figures */}
+                {/* Clean Non-Demo Dashboard Metric Placeholders */}
                 <div className="font-dashboard my-5 grid grid-cols-3 gap-2 border-y border-[#E4DFD2] py-4 text-center sm:my-6 sm:gap-3 sm:py-5">
                   <div className="min-w-0">
-                    <p className="truncate text-lg font-semibold text-[#34372F] sm:text-2xl xl:text-3xl">
-                      ₹23,005
+                    <p className="text-lg font-semibold text-[#34372F] sm:text-xl">
+                      ₹ —
                     </p>
                     <p className="mt-1 text-[9px] uppercase tracking-[0.14em] text-[#77776F] sm:text-[10px] sm:tracking-[0.18em]">
                       Verified UPI
                     </p>
                   </div>
                   <div className="min-w-0 border-x border-[#E4DFD2] px-1">
-                    <p className="text-lg font-semibold text-[#34372F] sm:text-2xl xl:text-3xl">
-                      08
+                    <p className="text-lg font-semibold text-[#34372F] sm:text-xl">
+                      Live
                     </p>
                     <p className="mt-1 text-[9px] uppercase tracking-[0.14em] text-[#77776F] sm:text-[10px] sm:tracking-[0.18em]">
                       Guests
                     </p>
                   </div>
                   <div className="min-w-0">
-                    <p className="text-lg font-semibold text-[#34372F] sm:text-2xl xl:text-3xl">
-                      03
+                    <p className="text-lg font-semibold text-[#34372F] sm:text-xl">
+                      HD
                     </p>
                     <p className="mt-1 text-[9px] uppercase tracking-[0.14em] text-[#77776F] sm:text-[10px] sm:tracking-[0.18em]">
                       Gift Photos
@@ -190,13 +190,13 @@ export const HeroVisualShowcase: React.FC = () => {
 
                 <div className="space-y-2.5">
                   {[
-                    { name: 'Suresh & Meera Krishnan', detail: 'UPI • Verified', val: '₹5,001' },
+                    { name: 'Guest Blessing', detail: 'UPI • Server Verified', val: 'Verified' },
                     {
-                      name: 'Divya & Karthik Sharma',
-                      detail: 'Brass Nilavilakku + Photo',
+                      name: 'Physical Gift Entry',
+                      detail: 'Gift Details + Photo',
                       val: 'Recorded',
                     },
-                    { name: 'Rohan Deshmukh', detail: 'UPI • Verified', val: '₹10,001' },
+                    { name: 'Family Contribution', detail: 'UPI • Instant Receipt', val: 'Saved' },
                   ].map((row) => (
                     <div
                       key={row.name}
@@ -228,14 +228,14 @@ export const HeroVisualShowcase: React.FC = () => {
                     English • മലയാളം • हिन्दी
                   </p>
                   <p className="font-cormorant mt-2 text-center text-2xl font-semibold text-[#34372F]">
-                    Rahul &amp; Priya
+                    Bride &amp; Groom
                   </p>
                   <div className="font-dashboard mt-4 grid grid-cols-2 gap-2 text-center text-[11px]">
                     <div className="rounded-xl border border-[#899889] bg-white py-2 font-semibold text-[#667765]">
-                      ₹1,001
+                      UPI Gift
                     </div>
                     <div className="rounded-xl border border-[#E4DFD2] bg-[#F1EEE5] py-2 font-semibold text-[#34372F]">
-                      ₹5,001
+                      Photo Gift
                     </div>
                   </div>
                   <div className="mt-3 rounded-xl bg-[#667765] py-2 text-center text-[11px] font-semibold uppercase tracking-wider text-white">

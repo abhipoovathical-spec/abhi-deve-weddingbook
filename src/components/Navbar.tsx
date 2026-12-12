@@ -40,22 +40,22 @@ export const Navbar: React.FC = () => {
           : 'border-b border-[#E4DFD2]/60 bg-[#F8F6EF]/75 backdrop-blur-md'
       }`}
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-3 sm:px-6 lg:px-8 2xl:max-w-[1440px] min-[2400px]:max-w-[1680px]">
-        <Link to="/" className="group flex min-w-0 items-center gap-2.5 sm:gap-3">
+      <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3 sm:px-6 lg:px-8 2xl:max-w-[1440px] min-[2400px]:max-w-[1680px]">
+        <Link to="/" className="group flex shrink-0 items-center gap-2.5 sm:gap-3">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[#C5AD82]/60 bg-[#667765] text-[#F8F6EF] shadow-sm transition-transform duration-300 group-hover:scale-105 sm:h-10 sm:w-10">
             <BookHeart className="h-5 w-5" />
           </div>
-          <div className="min-w-0">
-            <span className="font-cormorant block truncate text-xl font-semibold tracking-wide text-[#34372F] sm:text-2xl">
+          <div className="whitespace-nowrap">
+            <span className="font-cormorant block text-xl font-semibold tracking-wide text-[#34372F] sm:text-2xl">
               Wedding Book
             </span>
-            <span className="hidden text-[9px] font-medium uppercase tracking-[0.26em] text-[#777B55] sm:block">
+            <span className="hidden text-[9px] font-medium uppercase tracking-[0.22em] text-[#777B55] xl:block">
               Sage &amp; Ivory Registry
             </span>
           </div>
         </Link>
 
-        <nav className="hidden items-center gap-7 md:flex">
+        <nav className="hidden items-center gap-4 lg:flex xl:gap-6">
           {[
             { hash: '#showcase-top', label: t(language, 'navHome') },
             { hash: '#wedding-cards', label: 'Wedding Cards' },
@@ -67,20 +67,20 @@ export const Navbar: React.FC = () => {
               key={item.hash}
               type="button"
               onClick={() => handleAnchor(item.hash)}
-              className="botanical-underline text-xs font-medium uppercase tracking-[0.16em] text-[#34372F] transition-colors duration-300 hover:text-[#667765]"
+              className="botanical-underline whitespace-nowrap text-[11px] font-medium uppercase tracking-[0.14em] text-[#34372F] transition-colors duration-300 hover:text-[#667765] xl:text-xs"
             >
               {item.label}
             </button>
           ))}
         </nav>
 
-        <div className="hidden items-center gap-3 md:flex">
+        <div className="hidden shrink-0 items-center gap-2 lg:flex xl:gap-3">
           <LanguageSelector variant="light" />
           {user ? (
             <>
               <Link
                 to={user.role === 'admin' ? '/admin' : '/dashboard'}
-                className="inline-flex items-center gap-1.5 rounded-full border border-[#667765] bg-[#667765] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white shadow-sm transition duration-300 hover:bg-[#899889] hover:border-[#899889]"
+                className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#667765] bg-[#667765] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white shadow-sm transition duration-300 hover:border-[#899889] hover:bg-[#899889]"
               >
                 {user.role === 'admin' ? (
                   <ShieldCheck className="h-4 w-4 text-[#F8F6EF]" />
@@ -92,7 +92,7 @@ export const Navbar: React.FC = () => {
               <button
                 type="button"
                 onClick={() => logout().then(() => navigate('/'))}
-                className="inline-flex items-center gap-1 rounded-full border border-[#E4DFD2] bg-white px-3.5 py-2 text-xs font-medium text-[#34372F] transition duration-300 hover:border-[#899889] hover:text-[#667765]"
+                className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E4DFD2] bg-white px-3.5 py-2 text-xs font-medium text-[#34372F] transition duration-300 hover:border-[#899889] hover:text-[#667765]"
               >
                 <LogOut className="h-3.5 w-3.5" />
                 Logout
@@ -102,13 +102,13 @@ export const Navbar: React.FC = () => {
             <>
               <Link
                 to="/login"
-                className="rounded-full px-4 py-2 text-xs font-semibold uppercase tracking-wider text-[#34372F] transition duration-300 hover:text-[#667765]"
+                className="whitespace-nowrap rounded-full px-3.5 py-2 text-xs font-semibold uppercase tracking-wider text-[#34372F] transition duration-300 hover:text-[#667765]"
               >
                 {t(language, 'navLogin')}
               </Link>
               <Link
                 to="/register"
-                className="rounded-full border border-[#667765] bg-[#667765] px-5 py-2 text-xs font-semibold uppercase tracking-wider text-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:bg-[#777B55] hover:border-[#777B55]"
+                className="whitespace-nowrap rounded-full border border-[#667765] bg-[#667765] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white shadow-sm transition duration-300 hover:-translate-y-0.5 hover:border-[#777B55] hover:bg-[#777B55]"
               >
                 {t(language, 'navGetStarted')}
               </Link>
@@ -119,7 +119,7 @@ export const Navbar: React.FC = () => {
         <button
           type="button"
           onClick={() => setMobileOpen(!mobileOpen)}
-          className="rounded-lg p-2 text-[#34372F] transition hover:bg-[#F1EEE5] md:hidden"
+          className="rounded-lg p-2 text-[#34372F] transition hover:bg-[#F1EEE5] lg:hidden"
           aria-label="Toggle navigation"
         >
           {mobileOpen ? <X className="h-6 w-6" /> : <Menu className="h-6 w-6" />}
@@ -133,7 +133,7 @@ export const Navbar: React.FC = () => {
             animate={{ opacity: 1, height: 'auto' }}
             exit={{ opacity: 0, height: 0 }}
             transition={{ duration: 0.3, ease: LUXURY_EASE }}
-            className="max-h-[calc(100dvh-4.25rem)] overflow-y-auto border-t border-[#E4DFD2] bg-[#F8F6EF] px-4 py-5 pb-safe text-[#34372F] shadow-xl md:hidden"
+            className="max-h-[calc(100dvh-4.25rem)] overflow-y-auto border-t border-[#E4DFD2] bg-[#F8F6EF] px-4 py-5 pb-safe text-[#34372F] shadow-xl lg:hidden"
           >
             <div className="flex flex-col gap-3">
               <LanguageSelector variant="light" />
