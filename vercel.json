@@ -1,0 +1,6 @@
+{
+  "rewrites": [
+    { "source": "/api/(.*)", "destination": "/api" },
+    { "source": "/((?!assets|herosection-webp|uploads|favicon\\.ico).*)", "destination": "/index.html" }
+  ]
+}
