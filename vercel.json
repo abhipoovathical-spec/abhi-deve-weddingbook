@@ -1,4 +1,9 @@
 {
+  "functions": {
+    "api/index.js": {
+      "includeFiles": "{dist-server/**,node_modules/sql.js/dist/sql-wasm.wasm}"
+    }
+  },
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api" },
     { "source": "/((?!assets|herosection-webp|uploads|favicon\\.ico).*)", "destination": "/index.html" }
