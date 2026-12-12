@@ -144,7 +144,7 @@ router.post('/login', (req, res) => {
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
 
-  const weddings = getAccessibleWeddings(user.id, user.email);
+  const weddings = getAccessibleWeddings(user.id, user.email, user.role);
   res.json({ user: authUser, weddings });
 });
 
@@ -155,7 +155,7 @@ router.post('/logout', (_req, res) => {
 
 router.get('/me', requireAuth, (req: AuthedRequest, res) => {
   const user = req.user!;
-  const weddings = getAccessibleWeddings(user.id, user.email);
+  const weddings = getAccessibleWeddings(user.id, user.email, user.role);
   res.json({ user, weddings });
 });
 
@@ -224,7 +224,12 @@ router.post('/reset-password', (req, res) => {
   res.json({ message: 'Password updated successfully. You may now log in.' });
 });
 
-export function getAccessibleWeddings(userId: string, email: string) {
+export function getAccessibleWeddings(userId: string, email: string, role?: string) {
+  if (role === 'admin') {
+    return db
+      .prepare(`SELECT w.*, 'owner' AS access_role FROM weddings w ORDER BY w.created_at DESC`)
+      .all();
+  }
   return db
     .prepare(
       `SELECT DISTINCT w.*,

@@ -151,10 +151,16 @@ export const AdminPage: React.FC = () => {
               <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
               Wedding Card Creator
             </Link>
+            <Link
+              to="/dashboard"
+              className="inline-flex items-center gap-2 rounded-full border border-[#E4DFD2] bg-white px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-[#34372F] transition hover:border-[#899889]"
+            >
+              Manage Weddings
+            </Link>
             <div className="flex items-center gap-2 rounded-2xl border border-[#E4DFD2] bg-white px-4 py-2.5 text-xs text-[#77776F]">
               <Lock className="h-4 w-4 text-[#667765]" />
               <span>
-                Privacy Guard Active: Private guest PII &amp; gift ledgers are isolated to couple accounts.
+                Owner Access Active: Full site updates, wedding management &amp; card creation enabled.
               </span>
             </div>
           </div>

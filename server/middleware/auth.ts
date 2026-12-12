@@ -109,8 +109,9 @@ export function getWeddingRoleForUser(
   weddingId: string,
   user: AuthUser
 ): 'owner' | 'admin' | 'viewer' | null {
-  // Important privacy rule: platform admins do NOT automatically receive unrestricted access
-  // to private guest/wedding gift records unless explicitly invited as a member/owner.
+  // Platform owner/admin has full owner-level access across the site to manage and update records
+  if (user.role === 'admin') return 'owner';
+
   const wedding = db
     .prepare('SELECT owner_user_id FROM weddings WHERE id = ?')
     .get(weddingId) as { owner_user_id: string } | undefined;

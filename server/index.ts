@@ -8,6 +8,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { env } from './config/env.js';
 import { initDatabase } from './db/database.js';
+import { ensureSupabaseAdminSeed } from './services/supabaseSeed.js';
 import authRoutes from './routes/auth.js';
 import weddingRoutes from './routes/weddings.js';
 import publicRoutes from './routes/public.js';
@@ -18,6 +19,9 @@ import adminRoutes from './routes/admin.js';
 import cardRoutes from './routes/cards.js';
 
 initDatabase();
+ensureSupabaseAdminSeed().catch((err) =>
+  console.warn('Supabase seed skipped:', err instanceof Error ? err.message : err)
+);
 
 const app = express();
 

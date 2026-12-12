@@ -48,7 +48,7 @@ function nextWeddingCode(): string {
 }
 
 router.get('/', requireAuth, (req: AuthedRequest, res) => {
-  const weddings = getAccessibleWeddings(req.user!.id, req.user!.email);
+  const weddings = getAccessibleWeddings(req.user!.id, req.user!.email, req.user!.role);
   res.json({ weddings });
 });
 
