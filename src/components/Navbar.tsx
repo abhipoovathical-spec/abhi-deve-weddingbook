@@ -58,6 +58,7 @@ export const Navbar: React.FC = () => {
         <nav className="hidden items-center gap-7 md:flex">
           {[
             { hash: '#showcase-top', label: t(language, 'navHome') },
+            { hash: '#wedding-cards', label: 'Wedding Cards' },
             { hash: '#how-it-works', label: t(language, 'navHowItWorks') },
             { hash: '#features', label: t(language, 'navFeatures') },
             { hash: '#pricing', label: t(language, 'navPricing') },
@@ -142,6 +143,13 @@ export const Navbar: React.FC = () => {
                 className="py-2 text-left text-sm font-medium text-[#34372F]"
               >
                 {t(language, 'navHome')}
+              </button>
+              <button
+                type="button"
+                onClick={() => handleAnchor('#wedding-cards')}
+                className="py-2 text-left text-sm font-medium text-[#34372F]"
+              >
+                Wedding Cards
               </button>
               <button
                 type="button"

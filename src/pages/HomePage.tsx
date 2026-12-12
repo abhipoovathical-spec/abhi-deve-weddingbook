@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   ArrowRight,
   BookOpenCheck,
+  Calendar,
   Camera,
   Check,
   ChevronDown,
@@ -12,11 +13,14 @@ import {
   HeartHandshake,
   IndianRupee,
   Lock,
+  MapPin,
   QrCode,
+  Share2,
   ShieldCheck,
   Sparkles,
   UserPlus,
 } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { Footer } from '../components/Footer';
 import { HeroVisualShowcase } from '../components/HeroVisualShowcase';
@@ -48,6 +52,7 @@ const faqs = [
 
 export const HomePage: React.FC = () => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
+  const { user } = useAuth();
 
   return (
     <div className="min-h-screen bg-[#F8F6EF] text-[#34372F]">
@@ -55,6 +60,78 @@ export const HomePage: React.FC = () => {
 
       {/* Luxury Botanical Showcase */}
       <HeroVisualShowcase />
+
+      {/* Animated Shareable Wedding Card Section */}
+      <section id="wedding-cards" className="border-b border-[#E4DFD2] bg-white py-20 sm:py-24">
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 2xl:max-w-[1440px] min-[2400px]:max-w-[1680px]">
+          <div className="grid items-center gap-10 lg:grid-cols-12">
+            <LuxuryReveal className="lg:col-span-6">
+              <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C5AD82] bg-[#F8F6EF] px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#667765]">
+                <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+                New Feature • Animated Wedding Invitations
+              </span>
+              <h2 className="font-display fluid-section-title mt-4 font-semibold text-[#34372F]">
+                Animated Shareable Wedding Card Creator
+              </h2>
+              <p className="mt-4 text-sm leading-relaxed text-[#77776F] sm:text-base">
+                Design a luxury digital wedding invitation in minutes with your wedding date,
+                Muhurtham &amp; reception itinerary, Google Maps venue link, and RSVP contact. Share
+                one unique link on WhatsApp — guests tap a golden wax seal to unfold your
+                animated invitation with floating petals and a live countdown timer.
+              </p>
+              <div className="mt-6 grid grid-cols-1 gap-3 text-xs text-[#34372F] sm:grid-cols-3">
+                <div className="rounded-2xl border border-[#E4DFD2] bg-[#F8F6EF] p-3.5">
+                  <Calendar className="h-4 w-4 text-[#667765]" />
+                  <p className="mt-1.5 font-semibold">Live Countdown &amp; Itinerary</p>
+                </div>
+                <div className="rounded-2xl border border-[#E4DFD2] bg-[#F8F6EF] p-3.5">
+                  <MapPin className="h-4 w-4 text-[#667765]" />
+                  <p className="mt-1.5 font-semibold">Google Maps &amp; RSVP</p>
+                </div>
+                <div className="rounded-2xl border border-[#E4DFD2] bg-[#F8F6EF] p-3.5">
+                  <Share2 className="h-4 w-4 text-[#667765]" />
+                  <p className="mt-1.5 font-semibold">1-Tap WhatsApp Share</p>
+                </div>
+              </div>
+              <div className="mt-7 flex flex-wrap gap-3">
+                <Link
+                  to={user ? '/cards' : '/login'}
+                  className="group inline-flex items-center gap-2 rounded-full bg-[#667765] px-7 py-3.5 text-xs font-bold uppercase tracking-[0.16em] text-white shadow-sage transition duration-300 hover:-translate-y-0.5 hover:bg-[#777B55]"
+                >
+                  {user ? 'Open Wedding Card Creator' : 'Sign In to Create Card'}
+                  <ArrowRight className="h-4 w-4 transition-transform duration-300 group-hover:translate-x-1" />
+                </Link>
+                {!user && (
+                  <Link
+                    to="/register"
+                    className="inline-flex items-center gap-2 rounded-full border border-[#E4DFD2] bg-[#F8F6EF] px-6 py-3.5 text-xs font-semibold uppercase tracking-[0.14em] text-[#34372F] transition hover:border-[#899889]"
+                  >
+                    Create Couple Account
+                  </Link>
+                )}
+              </div>
+            </LuxuryReveal>
+
+            <LuxuryReveal delay={0.1} className="lg:col-span-6">
+              <div className="botanical-sage-gradient relative overflow-hidden rounded-3xl border-2 border-[#C5AD82] p-7 text-center text-white shadow-sage sm:p-10">
+                <p className="text-[10px] font-semibold uppercase tracking-[0.28em] text-[#F1EEE5]">
+                  Royal Gold • Floral Pastel • Traditional
+                </p>
+                <div className="mx-auto mt-5 max-w-xs rounded-2xl border border-[#C5AD82]/60 bg-[#34372F]/25 p-6 backdrop-blur-md">
+                  <p className="font-cormorant text-3xl font-semibold">Arjun &amp; Meera</p>
+                  <p className="mt-1 text-xs text-[#F1EEE5]/85">Wax-Sealed Curtain Reveal</p>
+                  <div className="mx-auto mt-4 flex h-16 w-16 items-center justify-center rounded-full border-2 border-white/40 bg-[#C5AD82] font-cormorant text-sm font-bold text-[#34372F] shadow-lg">
+                    A &amp; M
+                  </div>
+                  <p className="mt-3 text-[11px] uppercase tracking-widest text-[#C5AD82]">
+                    Tap Seal to Open
+                  </p>
+                </div>
+              </div>
+            </LuxuryReveal>
+          </div>
+        </div>
+      </section>
 
       {/* 1. How It Works — Cream Band */}
       <section id="how-it-works" className="botanical-cream-band py-24">

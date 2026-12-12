@@ -64,7 +64,7 @@ const THEME_OPTIONS = [
 ];
 
 export const WeddingCardsTab: React.FC<{ standalone?: boolean }> = ({ standalone = false }) => {
-  const { activeWedding, user } = useAuth();
+  const { activeWedding, user, loading: authLoading } = useAuth();
   const [cards, setCards] = useState<WeddingCard[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -557,6 +557,40 @@ export const WeddingCardsTab: React.FC<{ standalone?: boolean }> = ({ standalone
       </div>
     </div>
   );
+
+  if (standalone && !authLoading && !user) {
+    return (
+      <div className="botanical-ivory-bg min-h-screen pb-16">
+        <Navbar />
+        <main className="mx-auto max-w-xl px-4 pt-32 text-center">
+          <div className="rounded-3xl border border-[#E4DFD2] bg-white p-8 shadow-botanical sm:p-10">
+            <Sparkles className="mx-auto h-10 w-10 text-[#C5AD82]" />
+            <h1 className="font-cormorant mt-4 text-3xl font-semibold text-[#34372F]">
+              Wedding Card Creator
+            </h1>
+            <p className="mt-2 text-sm text-[#77776F]">
+              Please sign in as a couple or administrator to create and manage animated shareable
+              wedding invitation cards.
+            </p>
+            <div className="mt-6 flex flex-wrap justify-center gap-3">
+              <Link
+                to="/login"
+                className="rounded-full bg-[#667765] px-7 py-3 text-xs font-bold uppercase tracking-wider text-white shadow-sage hover:bg-[#777B55]"
+              >
+                Sign In
+              </Link>
+              <Link
+                to="/register"
+                className="rounded-full border border-[#E4DFD2] bg-[#F8F6EF] px-6 py-3 text-xs font-semibold uppercase tracking-wider text-[#34372F] hover:border-[#899889]"
+              >
+                Register Couple
+              </Link>
+            </div>
+          </div>
+        </main>
+      </div>
+    );
+  }
 
   if (standalone) {
     return (
