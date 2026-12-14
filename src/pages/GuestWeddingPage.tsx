@@ -551,7 +551,7 @@ export const GuestWeddingPage: React.FC = () => {
             </div>
 
             {/* Gift Type Large Tactile Selector */}
-            <div className="mt-7">
+            <div id="guest-gift-form-section" className="mt-7">
               <p className="font-display text-lg font-bold text-[#34372F]">
                 {t(language, 'chooseGiftType')}
               </p>
@@ -561,6 +561,11 @@ export const GuestWeddingPage: React.FC = () => {
                   onClick={() => {
                     setGiftType('monetary');
                     setFormError('');
+                    const el = document.getElementById('guest-gift-form-section');
+                    if (el) {
+                      const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 76);
+                      window.scrollTo({ top, behavior: 'smooth' });
+                    }
                   }}
                   className={`flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition duration-300 ${
                     giftType === 'monetary'
@@ -586,6 +591,11 @@ export const GuestWeddingPage: React.FC = () => {
                   onClick={() => {
                     setGiftType('physical');
                     setFormError('');
+                    const el = document.getElementById('guest-gift-form-section');
+                    if (el) {
+                      const top = Math.max(0, el.getBoundingClientRect().top + window.scrollY - 76);
+                      window.scrollTo({ top, behavior: 'smooth' });
+                    }
                   }}
                   className={`flex items-start gap-3 rounded-2xl border-2 p-4 text-left transition duration-300 ${
                     giftType === 'physical'

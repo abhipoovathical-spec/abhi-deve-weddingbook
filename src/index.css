@@ -4,11 +4,9 @@
 
 @layer base {
   html {
-    scroll-behavior: smooth;
     font-family: 'Montserrat', 'Noto Sans Malayalam', 'Noto Sans Devanagari', system-ui, sans-serif;
     background-color: #F8F6EF;
     color: #34372F;
-    overflow-x: clip;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
     text-rendering: optimizeLegibility;

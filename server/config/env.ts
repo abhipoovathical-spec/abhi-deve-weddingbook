@@ -31,6 +31,10 @@ export const env = {
   razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
   razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
   razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  gmailUser: process.env.GMAIL_USER || process.env.SMTP_USER || '',
+  gmailAppPassword: process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || '',
+  smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
+  smtpPort: Number(process.env.SMTP_PORT || 465),
   uploadsDir: isVercel
     ? path.join(os.tmpdir(), 'wedding-book-uploads')
     : path.resolve(process.cwd(), 'server', 'uploads'),

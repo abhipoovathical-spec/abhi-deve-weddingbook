@@ -1,31 +1,9 @@
 import multer from 'multer';
-import path from 'node:path';
-import crypto from 'node:crypto';
-import fs from 'node:fs';
-import { env } from '../config/env.js';
 
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5MB per image
 
-function createStorage(subfolder: 'gifts' | 'weddings' | 'screenshots') {
-  const targetDir = path.join(env.uploadsDir, subfolder);
-  fs.mkdirSync(targetDir, { recursive: true });
-
-  return multer.diskStorage({
-    destination: (_req, _file, cb) => {
-      cb(null, targetDir);
-    },
-    filename: (_req, file, cb) => {
-      const ext =
-        file.mimetype === 'image/png'
-          ? '.png'
-          : file.mimetype === 'image/webp'
-          ? '.webp'
-          : '.jpg';
-      cb(null, `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${ext}`);
-    },
-  });
-}
+const memoryStorage = multer.memoryStorage();
 
 function fileFilter(
   _req: Express.Request,
@@ -40,7 +18,7 @@ function fileFilter(
 }
 
 export const uploadGiftPhotos = multer({
-  storage: createStorage('gifts'),
+  storage: memoryStorage,
   fileFilter,
   limits: {
     fileSize: MAX_IMAGE_BYTES,
@@ -49,7 +27,7 @@ export const uploadGiftPhotos = multer({
 });
 
 export const uploadWeddingPhotos = multer({
-  storage: createStorage('weddings'),
+  storage: memoryStorage,
   fileFilter,
   limits: {
     fileSize: MAX_IMAGE_BYTES,
@@ -58,7 +36,7 @@ export const uploadWeddingPhotos = multer({
 });
 
 export const uploadScreenshot = multer({
-  storage: createStorage('screenshots'),
+  storage: memoryStorage,
   fileFilter,
   limits: {
     fileSize: MAX_IMAGE_BYTES,

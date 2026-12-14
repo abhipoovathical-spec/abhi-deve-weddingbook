@@ -300,28 +300,43 @@ export const InviteCardPage: React.FC = () => {
             </div>
           </div>
 
-          {/* Live Countdown Timer */}
+          {/* Live Countdown Timer / Celebrated Keepsake Badge */}
           <div className={`mt-8 rounded-2xl border ${theme.border} p-5`}>
-            <p className={`text-[11px] font-semibold uppercase tracking-[0.24em] ${theme.accent}`}>
-              {countdown.passed ? 'The Celebration Is Here!' : 'Counting Down To The Big Day'}
-            </p>
-            <div className="font-dashboard mt-3 grid grid-cols-4 gap-2 sm:gap-4">
-              {[
-                { label: 'Days', val: countdown.days },
-                { label: 'Hours', val: countdown.hours },
-                { label: 'Minutes', val: countdown.minutes },
-                { label: 'Seconds', val: countdown.seconds },
-              ].map((item) => (
-                <div key={item.label} className={`rounded-xl border ${theme.border} py-3`}>
-                  <p className="text-2xl font-bold sm:text-4xl">
-                    {String(item.val).padStart(2, '0')}
-                  </p>
-                  <p className={`mt-1 text-[10px] uppercase tracking-widest ${theme.mutedText}`}>
-                    {item.label}
-                  </p>
+            {countdown.passed ? (
+              <div className="space-y-2 py-2">
+                <span className={`inline-flex items-center gap-1.5 rounded-full border ${theme.border} px-4 py-1 text-xs font-semibold uppercase tracking-widest ${theme.accent}`}>
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Happily Celebrated • Permanent Keepsake
+                </span>
+                <p className={`text-xs ${theme.mutedText}`}>
+                  Thank you for celebrating with {card.groom_name} &amp; {card.bride_name} on{' '}
+                  {card.marriage_date}. This invitation memory remains open forever.
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className={`text-[11px] font-semibold uppercase tracking-[0.24em] ${theme.accent}`}>
+                  Counting Down To The Big Day
+                </p>
+                <div className="font-dashboard mt-3 grid grid-cols-4 gap-2 sm:gap-4">
+                  {[
+                    { label: 'Days', val: countdown.days },
+                    { label: 'Hours', val: countdown.hours },
+                    { label: 'Minutes', val: countdown.minutes },
+                    { label: 'Seconds', val: countdown.seconds },
+                  ].map((item) => (
+                    <div key={item.label} className={`rounded-xl border ${theme.border} py-3`}>
+                      <p className="text-2xl font-bold sm:text-4xl">
+                        {String(item.val).padStart(2, '0')}
+                      </p>
+                      <p className={`mt-1 text-[10px] uppercase tracking-widest ${theme.mutedText}`}>
+                        {item.label}
+                      </p>
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              </>
+            )}
           </div>
 
           {/* Event Schedule / Itinerary */}

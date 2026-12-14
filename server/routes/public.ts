@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { isRazorpayConfigured } from '../config/env.js';
 import { uploadGiftPhotos } from '../middleware/upload.js';
+import { saveUploadedImage } from '../services/storage.js';
 import {
   validateEmailAuthenticity,
   validatePhoneAuthenticity,
@@ -67,7 +68,7 @@ router.get('/weddings/:slug', (req, res) => {
 router.post(
   '/weddings/:slug/physical-gift',
   uploadGiftPhotos.array('photos', 5),
-  (req, res) => {
+  async (req, res) => {
     const slug = String(req.params.slug);
     const wedding = db
       .prepare('SELECT id, groom_name, bride_name, owner_user_id, status FROM weddings WHERE slug = ?')
@@ -140,7 +141,7 @@ router.post(
     `);
 
     for (const file of files) {
-      const fileUrl = `/uploads/gifts/${file.filename}`;
+      const fileUrl = await saveUploadedImage(file, 'gifts');
       uploadedUrls.push(fileUrl);
       insertPhoto.run(
         generateId('photo'),

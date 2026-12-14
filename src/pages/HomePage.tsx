@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { Link } from 'react-router-dom';
+import React, { useEffect, useState } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -53,6 +53,20 @@ const faqs = [
 export const HomePage: React.FC = () => {
   const [openFaq, setOpenFaq] = useState<number | null>(0);
   const { user } = useAuth();
+  const location = useLocation();
+
+  useEffect(() => {
+    if (!location.hash) return;
+    const timer = setTimeout(() => {
+      const target = document.querySelector(location.hash);
+      if (!target) return;
+      const header = document.querySelector('header');
+      const headerHeight = header ? header.getBoundingClientRect().height : 72;
+      const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerHeight - 8);
+      window.scrollTo({ top, behavior: 'smooth' });
+    }, 100);
+    return () => clearTimeout(timer);
+  }, [location.hash]);
 
   return (
     <div className="min-h-screen bg-[#F8F6EF] text-[#34372F]">

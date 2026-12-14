@@ -39,6 +39,23 @@ export const PhotosGalleryTab: React.FC = () => {
   const visible =
     guestFilter === 'all' ? photos : photos.filter((p) => p.guest_id === guestFilter);
 
+  const downloadPhoto = async (url: string, fileName: string) => {
+    try {
+      const res = await fetch(url);
+      const blob = await res.blob();
+      const objUrl = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = objUrl;
+      a.download = fileName || 'wedding-gift-photo.jpg';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(objUrl);
+    } catch {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    }
+  };
+
   return (
     <div className="font-dashboard space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-4">
@@ -92,14 +109,14 @@ export const PhotosGalleryTab: React.FC = () => {
                   >
                     <Eye className="h-4 w-4" />
                   </button>
-                  <a
-                    href={p.file_url}
-                    download={p.file_name}
+                  <button
+                    type="button"
+                    onClick={() => downloadPhoto(p.file_url, p.file_name)}
                     className="rounded-full bg-[#C5AD82] p-2 text-[#34372F] shadow transition hover:scale-105"
                     title="Download Photo"
                   >
                     <Download className="h-4 w-4" />
-                  </a>
+                  </button>
                 </div>
               </div>
               <div className="p-4">
@@ -147,13 +164,13 @@ export const PhotosGalleryTab: React.FC = () => {
                   <p className="mt-1 text-xs text-[#34372F]">{activePhoto.gift_description}</p>
                 )}
               </div>
-              <a
-                href={activePhoto.file_url}
-                download={activePhoto.file_name}
+              <button
+                type="button"
+                onClick={() => downloadPhoto(activePhoto.file_url, activePhoto.file_name)}
                 className="inline-flex items-center gap-2 rounded-full bg-[#667765] px-4 py-2 text-xs font-semibold text-white transition hover:bg-[#777B55]"
               >
                 <Download className="h-4 w-4" /> Download Photo
-              </a>
+              </button>
             </div>
           </div>
         </div>

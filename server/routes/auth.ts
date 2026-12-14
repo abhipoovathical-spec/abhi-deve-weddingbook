@@ -3,6 +3,9 @@ import bcrypt from 'bcryptjs';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
+import { isSupabaseConfigured } from '../config/env.js';
+import { supabaseAdmin } from '../services/supabase.js';
+import { sendPasswordResetOtp } from '../services/mailer.js';
 import {
   validateEmailAuthenticity,
   validatePhoneAuthenticity,
@@ -176,41 +179,74 @@ router.get('/me', requireAuth, (req: AuthedRequest, res) => {
   res.json({ user, weddings });
 });
 
-router.post('/forgot-password', (req, res) => {
+router.post('/forgot-password', async (req, res) => {
   const email = String(req.body?.email || '').trim().toLowerCase();
   if (!email) {
-    res.status(400).json({ error: 'Please provide your registered email address.' });
+    res.status(400).json({ error: 'Please enter your registered Gmail address.' });
     return;
   }
 
-  const user = db
+  let user = db
     .prepare('SELECT id, email FROM users WHERE LOWER(email) = ?')
     .get(email) as { id: string; email: string } | undefined;
 
+  if (!user && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbUser } = await supabaseAdmin
+      .from('users')
+      .select('id, email, bride_name, groom_name, full_name, mobile, password_hash, role')
+      .ilike('email', email)
+      .maybeSingle();
+
+    if (sbUser) {
+      db.prepare(`
+        INSERT OR IGNORE INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      `).run(
+        sbUser.id,
+        sbUser.bride_name || 'Partner',
+        sbUser.groom_name || 'Partner',
+        sbUser.full_name || email,
+        sbUser.email.toLowerCase(),
+        sbUser.mobile || '9000000001',
+        sbUser.password_hash,
+        sbUser.role || 'couple'
+      );
+      user = { id: sbUser.id, email: sbUser.email.toLowerCase() };
+    }
+  }
+
   if (!user) {
-    // Do not leak user existence in production, return generic confirmation
-    res.json({
-      message:
-        'If an account exists for that email, a password reset link has been generated.',
+    res.status(404).json({ error: 'No registered account found for this Gmail address.' });
+    return;
+  }
+
+  // Generate 6-digit OTP with 10-minute expiry
+  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpHash = crypto.createHash('sha256').update(`${user.email}:${otp}`).digest('hex');
+
+  db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(user.id);
+  db.prepare(`
+    INSERT INTO password_resets (id, user_id, token, expires_at)
+    VALUES (?, ?, ?, datetime('now', '+10 minutes'))
+  `).run(generateId('rst'), user.id, otpHash);
+
+  const mailRes = await sendPasswordResetOtp(user.email, otp);
+  if (!mailRes.sent) {
+    res.status(503).json({
+      error: mailRes.error || 'Could not send OTP to your Gmail address.',
     });
     return;
   }
 
-  const token = crypto.randomBytes(24).toString('hex');
-  db.prepare(`
-    INSERT INTO password_resets (id, user_id, token, expires_at)
-    VALUES (?, ?, ?, datetime('now', '+1 hour'))
-  `).run(generateId('rst'), user.id, token);
-
   res.json({
-    message: 'Password reset token generated. Use the reset token below (SMTP not configured in local mode).',
-    devResetToken: token,
+    message: `A 6-digit OTP has been sent to ${user.email}. It expires in 10 minutes.`,
   });
 });
 
-router.post('/reset-password', (req, res) => {
+router.post('/reset-password', async (req, res) => {
   const schema = z.object({
-    token: z.string().min(10),
+    email: z.string().trim().email('Valid registered Gmail is required'),
+    otp: z.string().trim().regex(/^\d{6}$/, 'Enter the 6-digit OTP sent to your Gmail'),
     newPassword: z.string().min(8, 'Password must be at least 8 characters'),
   });
   const parsed = schema.safeParse(req.body);
@@ -219,26 +255,49 @@ router.post('/reset-password', (req, res) => {
     return;
   }
 
+  const normalizedEmail = parsed.data.email.toLowerCase();
+  const user = db
+    .prepare('SELECT id, email FROM users WHERE LOWER(email) = ?')
+    .get(normalizedEmail) as { id: string; email: string } | undefined;
+
+  if (!user) {
+    res.status(404).json({ error: 'Account not found.' });
+    return;
+  }
+
+  const otpHash = crypto
+    .createHash('sha256')
+    .update(`${normalizedEmail}:${parsed.data.otp}`)
+    .digest('hex');
+
   const resetRow = db
     .prepare(
       `SELECT id, user_id FROM password_resets
-       WHERE token = ? AND used = 0 AND expires_at > datetime('now')`
+       WHERE user_id = ? AND token = ? AND used = 0 AND expires_at > datetime('now')
+       ORDER BY created_at DESC LIMIT 1`
     )
-    .get(parsed.data.token) as { id: string; user_id: string } | undefined;
+    .get(user.id, otpHash) as { id: string; user_id: string } | undefined;
 
   if (!resetRow) {
-    res.status(400).json({ error: 'Reset token is invalid or has expired.' });
+    res.status(400).json({ error: 'OTP is invalid or has expired (10-minute limit).' });
     return;
   }
 
   const hash = bcrypt.hashSync(parsed.data.newPassword, 10);
-  db.prepare('UPDATE users SET password_hash = ?, updated_at = datetime(\'now\') WHERE id = ?').run(
+  db.prepare("UPDATE users SET password_hash = ?, updated_at = datetime('now') WHERE id = ?").run(
     hash,
     resetRow.user_id
   );
   db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
 
-  res.json({ message: 'Password updated successfully. You may now log in.' });
+  if (isSupabaseConfigured && supabaseAdmin) {
+    await supabaseAdmin
+      .from('users')
+      .update({ password_hash: hash, updated_at: new Date().toISOString() })
+      .ilike('email', normalizedEmail);
+  }
+
+  res.json({ message: 'Password updated successfully. You may now sign in with your new password.' });
 });
 
 export function getAccessibleWeddings(userId: string, email: string, role?: string) {

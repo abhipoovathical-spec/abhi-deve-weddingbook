@@ -22,14 +22,28 @@ export const Navbar: React.FC = () => {
 
   const isHome = location.pathname === '/';
 
+  const scrollToElement = (hash: string) => {
+    const target = document.querySelector(hash);
+    if (!target) return;
+    const header = document.querySelector('header');
+    const headerHeight = header ? header.getBoundingClientRect().height : 72;
+    const top = Math.max(0, target.getBoundingClientRect().top + window.scrollY - headerHeight - 8);
+    window.scrollTo({ top, behavior: 'smooth' });
+  };
+
   const handleAnchor = (hash: string) => {
+    const wasMobileOpen = mobileOpen;
     setMobileOpen(false);
     if (!isHome) {
       navigate(`/${hash}`);
       return;
     }
-    const target = document.querySelector(hash);
-    target?.scrollIntoView({ behavior: 'smooth' });
+    if (wasMobileOpen) {
+      // Wait for Android Chrome drawer collapse before scrolling so scroll isn't cancelled
+      setTimeout(() => scrollToElement(hash), 120);
+    } else {
+      scrollToElement(hash);
+    }
   };
 
   return (

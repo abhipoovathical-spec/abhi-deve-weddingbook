@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { env, isRazorpayConfigured } from '../config/env.js';
 import { uploadScreenshot } from '../middleware/upload.js';
+import { saveUploadedImage } from '../services/storage.js';
 import {
   validatePhoneAuthenticity,
   validatePlaceAuthenticity,
@@ -267,7 +268,7 @@ router.post('/verify', uploadScreenshot.single('screenshot'), async (req, res) =
     }
   }
 
-  const screenshotUrl = req.file ? `/uploads/screenshots/${req.file.filename}` : null;
+  const screenshotUrl = req.file ? await saveUploadedImage(req.file, 'screenshots') : null;
   const resolvedRef = transactionRef || `UPI-${upiApp.toUpperCase()}-${Date.now().toString().slice(-8)}`;
 
   db.prepare(`

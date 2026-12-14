@@ -66,7 +66,7 @@ function serializeCard(row: Record<string, unknown>) {
   };
 }
 
-// Public route: anyone with /invite/:slug can view without logging in
+// Public route: anyone with /invite/:slug can view permanently (even after the wedding date) without logging in
 router.get('/public/:slug', (req, res) => {
   const slug = String(req.params.slug || '').trim();
   const card = db
@@ -78,7 +78,7 @@ router.get('/public/:slug', (req, res) => {
     return;
   }
 
-  res.json({ card: serializeCard(card) });
+  res.json({ card: serializeCard(card), permanentlyActive: true });
 });
 
 // Protected routes: list cards created by current user (or all for admin)

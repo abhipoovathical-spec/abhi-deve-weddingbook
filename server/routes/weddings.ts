@@ -7,6 +7,7 @@ import { db, generateId } from '../db/database.js';
 import { env } from '../config/env.js';
 import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
 import { uploadWeddingPhotos } from '../middleware/upload.js';
+import { saveUploadedImage } from '../services/storage.js';
 import { getAccessibleWeddings } from './auth.js';
 import {
   validateEmailAuthenticity,
@@ -63,7 +64,7 @@ router.post(
     { name: 'coverPhoto', maxCount: 1 },
     { name: 'couplePhoto', maxCount: 1 },
   ]),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const parsed = weddingProfileSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid wedding details' });
@@ -88,8 +89,8 @@ router.post(
     const weddingId = generateId('wed');
     const weddingCode = nextWeddingCode();
     const slug = buildSlug(data.groomName, data.brideName, data.customSlug);
-    const coverPhotoUrl = coverFile ? `/uploads/weddings/${coverFile.filename}` : null;
-    const couplePhotoUrl = coupleFile ? `/uploads/weddings/${coupleFile.filename}` : null;
+    const coverPhotoUrl = coverFile ? await saveUploadedImage(coverFile, 'weddings') : null;
+    const couplePhotoUrl = coupleFile ? await saveUploadedImage(coupleFile, 'weddings') : null;
 
     db.prepare(`
       INSERT INTO weddings (
@@ -162,7 +163,7 @@ router.put(
     { name: 'coverPhoto', maxCount: 1 },
     { name: 'couplePhoto', maxCount: 1 },
   ]),
-  (req: AuthedRequest, res) => {
+  async (req: AuthedRequest, res) => {
     const parsed = weddingProfileSchema.safeParse(req.body);
     if (!parsed.success) {
       res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid wedding details' });
@@ -183,10 +184,10 @@ router.put(
 
     const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
     const coverPhotoUrl = files.coverPhoto?.[0]
-      ? `/uploads/weddings/${files.coverPhoto[0].filename}`
+      ? await saveUploadedImage(files.coverPhoto[0], 'weddings')
       : existing.cover_photo_url;
     const couplePhotoUrl = files.couplePhoto?.[0]
-      ? `/uploads/weddings/${files.couplePhoto[0].filename}`
+      ? await saveUploadedImage(files.couplePhoto[0], 'weddings')
       : existing.couple_photo_url;
 
     const data = parsed.data;
