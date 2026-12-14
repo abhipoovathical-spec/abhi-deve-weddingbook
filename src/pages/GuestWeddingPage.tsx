@@ -62,6 +62,7 @@ export const GuestWeddingPage: React.FC = () => {
   const [data, setData] = useState<PublicWeddingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
+  const [heroPhotoIdx, setHeroPhotoIdx] = useState(0);
 
   // Form state
   const [fullName, setFullName] = useState('');
@@ -379,6 +380,9 @@ export const GuestWeddingPage: React.FC = () => {
 
   const { wedding, paymentConfig } = data;
   const coupleDisplay = `${wedding.groom_name} & ${wedding.bride_name}`;
+  const heroCandidates = [wedding.couple_photo_url, wedding.cover_photo_url].filter(
+    (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
+  );
 
   return (
     <div className="botanical-ivory-bg min-h-screen pb-16">
@@ -405,16 +409,20 @@ export const GuestWeddingPage: React.FC = () => {
         {/* Couple Invitation Header Card */}
         <div className="overflow-hidden rounded-3xl border border-[#E4DFD2] bg-white text-[#34372F] shadow-botanical">
           <div className="relative h-52 bg-[#667765] sm:h-60">
-            {wedding.couple_photo_url || wedding.cover_photo_url ? (
+            {heroCandidates[heroPhotoIdx] ? (
               <img
-                src={wedding.couple_photo_url || wedding.cover_photo_url || ''}
+                src={heroCandidates[heroPhotoIdx]}
                 alt={coupleDisplay}
                 decoding="async"
+                onError={() => setHeroPhotoIdx((i) => i + 1)}
                 className="h-full w-full object-cover transition duration-700 hover:scale-[1.03]"
               />
             ) : (
-              <div className="botanical-sage-gradient flex h-full w-full items-center justify-center text-[#F8F6EF]">
+              <div className="botanical-sage-gradient flex h-full w-full flex-col items-center justify-center gap-2 text-[#F8F6EF]">
                 <Sparkles className="h-12 w-12" />
+                <span className="font-cormorant text-xl tracking-wide opacity-90">
+                  {coupleDisplay}
+                </span>
               </div>
             )}
             <div className="absolute inset-0 bg-gradient-to-t from-[#34372F]/80 via-[#34372F]/25 to-transparent" />

@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Save, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Camera, Save, Shield, Trash2, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
+import { compressImageFile } from '../../lib/imageCompress';
 
 interface WeddingMember {
   id: string;
@@ -26,6 +27,8 @@ export const SettingsTab: React.FC = () => {
   });
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
+  const [coverPhoto, setCoverPhoto] = useState<File | null>(null);
+  const [couplePhoto, setCouplePhoto] = useState<File | null>(null);
 
   // Family Access
   const [members, setMembers] = useState<WeddingMember[]>([]);
@@ -62,7 +65,11 @@ export const SettingsTab: React.FC = () => {
     try {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => fd.append(k, v));
+      if (coverPhoto) fd.append('coverPhoto', await compressImageFile(coverPhoto));
+      if (couplePhoto) fd.append('couplePhoto', await compressImageFile(couplePhoto));
       await apiFetch(`/api/weddings/${activeWedding.id}`, { method: 'PUT', body: fd });
+      setCoverPhoto(null);
+      setCouplePhoto(null);
       await refreshSession();
       setSaveMsg('Wedding profile & UPI settings saved.');
     } catch (err) {
@@ -178,6 +185,35 @@ export const SettingsTab: React.FC = () => {
               placeholder="UPI Payee Name"
               className="rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm"
             />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#667765]">
+              <Camera className="h-4 w-4 text-[#667765]" />
+              <span className="truncate">
+                {coverPhoto ? coverPhoto.name : 'Update Cover Photo (Optional)'}
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={!canEdit}
+                className="hidden"
+                onChange={(e) => setCoverPhoto(e.target.files?.[0] || null)}
+              />
+            </label>
+            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#667765]">
+              <Camera className="h-4 w-4 text-[#667765]" />
+              <span className="truncate">
+                {couplePhoto ? couplePhoto.name : 'Update Bride & Groom Photo (Optional)'}
+              </span>
+              <input
+                type="file"
+                accept="image/jpeg,image/png,image/webp"
+                disabled={!canEdit}
+                className="hidden"
+                onChange={(e) => setCouplePhoto(e.target.files?.[0] || null)}
+              />
+            </label>
           </div>
 
           {saveMsg && (

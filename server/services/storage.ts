@@ -68,6 +68,11 @@ export async function saveUploadedImage(
     }
   }
 
+  // On Vercel without Supabase Storage, return a self-contained data URI so images never 404 across serverless instances
+  if (env.isVercel) {
+    return `data:${file.mimetype || 'image/jpeg'};base64,${file.buffer.toString('base64')}`;
+  }
+
   // Fallback to local disk storage (for offline local development)
   const targetDir = path.join(env.uploadsDir, subfolder);
   fs.mkdirSync(targetDir, { recursive: true });
