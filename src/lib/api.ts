@@ -19,6 +19,11 @@ export async function apiFetch<T = unknown>(
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (res.status === 413) {
+      throw new Error(
+        'Selected photos exceed the server upload limit. Please use smaller images (under 4 MB total).'
+      );
+    }
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data as T;

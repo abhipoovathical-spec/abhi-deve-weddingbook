@@ -5,6 +5,7 @@ import { BookHeart, Menu, X, LayoutDashboard, ShieldCheck, LogOut } from 'lucide
 import { useAuth } from '../context/AuthContext';
 import { t } from '../i18n/translations';
 import { LanguageSelector } from './LanguageSelector';
+import { ThemeSwitcher } from './ThemeSwitcher';
 import { LUXURY_EASE } from './PageTransition';
 
 export const Navbar: React.FC = () => {
@@ -89,6 +90,7 @@ export const Navbar: React.FC = () => {
         </nav>
 
         <div className="hidden shrink-0 items-center gap-2 lg:flex xl:gap-3">
+          <ThemeSwitcher />
           <LanguageSelector variant="light" />
           {user ? (
             <>
@@ -150,7 +152,10 @@ export const Navbar: React.FC = () => {
             className="max-h-[calc(100dvh-4.25rem)] overflow-y-auto border-t border-[#E4DFD2] bg-[#F8F6EF] px-4 py-5 pb-safe text-[#34372F] shadow-xl lg:hidden"
           >
             <div className="flex flex-col gap-3">
-              <LanguageSelector variant="light" />
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <LanguageSelector variant="light" />
+                <ThemeSwitcher compact />
+              </div>
               <button
                 type="button"
                 onClick={() => handleAnchor('#showcase-top')}

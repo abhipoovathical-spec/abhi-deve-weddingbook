@@ -16,6 +16,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
+import { compressImageFile } from '../lib/imageCompress';
 import { checkPhoneClient, checkPlaceClient } from '../lib/validators';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../i18n/translations';
@@ -243,7 +244,10 @@ export const GuestWeddingPage: React.FC = () => {
       fd.append('orderId', simModal.orderId);
       fd.append('paymentId', `pay_sim_${Date.now()}`);
       fd.append('upiApp', upiApp);
-      if (supportingShot) fd.append('screenshot', supportingShot);
+      if (supportingShot) {
+        const compressedShot = await compressImageFile(supportingShot);
+        fd.append('screenshot', compressedShot);
+      }
 
       const verified = await apiFetch<{
         verified: boolean;
@@ -306,7 +310,8 @@ export const GuestWeddingPage: React.FC = () => {
       fd.append('giftDescription', giftDescription.trim());
       if (estimatedValue) fd.append('estimatedValue', estimatedValue);
       for (const ph of photos) {
-        fd.append('photos', ph);
+        const compressedPhoto = await compressImageFile(ph);
+        fd.append('photos', compressedPhoto);
       }
 
       const res = await apiFetch<{ message: string; photoCount: number }>(

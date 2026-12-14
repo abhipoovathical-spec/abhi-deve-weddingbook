@@ -4,6 +4,7 @@ import { Calendar, Camera, CheckCircle2, IndianRupee, MapPin, Sparkles } from 'l
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { apiFetch } from '../lib/api';
+import { compressImageFile } from '../lib/imageCompress';
 import { checkPlaceClient } from '../lib/validators';
 
 export const SetupPage: React.FC = () => {
@@ -71,8 +72,14 @@ export const SetupPage: React.FC = () => {
       fd.append('upiPayeeName', form.upiPayeeName);
       fd.append('upiNote', form.upiNote);
       fd.append('subscriptionTier', form.subscriptionTier);
-      if (coverPhoto) fd.append('coverPhoto', coverPhoto);
-      if (couplePhoto) fd.append('couplePhoto', couplePhoto);
+      if (coverPhoto) {
+        const compressedCover = await compressImageFile(coverPhoto);
+        fd.append('coverPhoto', compressedCover);
+      }
+      if (couplePhoto) {
+        const compressedCouple = await compressImageFile(couplePhoto);
+        fd.append('couplePhoto', compressedCouple);
+      }
 
       const res = await apiFetch<{ wedding: Wedding }>('/api/weddings', {
         method: 'POST',
