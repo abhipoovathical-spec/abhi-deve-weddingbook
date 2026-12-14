@@ -99,13 +99,36 @@ router.post('/register', async (req, res) => {
     full_name: fullName,
   };
 
+  // Sync newly registered user to Supabase so logins survive serverless restarts
+  if (isSupabaseConfigured && supabaseAdmin) {
+    supabaseAdmin
+      .from('users')
+      .upsert(
+        {
+          id: userId,
+          bride_name: brideName,
+          groom_name: groomName,
+          full_name: fullName,
+          email: normalizedEmail,
+          mobile: normalizedMobile,
+          password_hash: passwordHash,
+          role: 'couple',
+          is_active: true,
+        },
+        { onConflict: 'email' }
+      )
+      .then(({ error }) => {
+        if (error) console.warn('Supabase user register sync warning:', error.message);
+      });
+  }
+
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
 
-  res.status(201).json({ user: authUser, hasWedding: false });
+  res.status(201).json({ user: authUser, token, hasWedding: false });
 });
 
-router.post('/login', (req, res) => {
+router.post('/login', async (req, res) => {
   const parsed = loginSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid credentials' });
@@ -117,7 +140,7 @@ router.post('/login', (req, res) => {
   const normalizedEmail = clean.toLowerCase();
   const normalizedMobile = clean.replace(/\s+/g, '');
 
-  const user = db
+  let user = db
     .prepare(
       `SELECT id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active
        FROM users WHERE LOWER(email) = ? OR mobile = ?`
@@ -135,6 +158,45 @@ router.post('/login', (req, res) => {
         is_active: number;
       }
     | undefined;
+
+  // Hydrate from Supabase if missing in local/ephemeral SQLite
+  if (!user && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbUser } = await supabaseAdmin
+      .from('users')
+      .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+      .or(`email.eq.${normalizedEmail},mobile.eq.${normalizedMobile}`)
+      .maybeSingle();
+
+    if (sbUser) {
+      const hydrated = {
+        id: sbUser.id,
+        bride_name: sbUser.bride_name || 'Bride',
+        groom_name: sbUser.groom_name || 'Groom',
+        full_name: sbUser.full_name || 'Couple',
+        email: String(sbUser.email).toLowerCase(),
+        mobile: sbUser.mobile || normalizedMobile,
+        password_hash: sbUser.password_hash || '',
+        role: (sbUser.role || 'couple') as 'couple' | 'family_admin' | 'family_viewer' | 'admin',
+        is_active: sbUser.is_active === false ? 0 : 1,
+      };
+      db.prepare(
+        `INSERT OR IGNORE INTO users
+         (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+      ).run(
+        hydrated.id,
+        hydrated.bride_name,
+        hydrated.groom_name,
+        hydrated.full_name,
+        hydrated.email,
+        hydrated.mobile,
+        hydrated.password_hash,
+        hydrated.role,
+        hydrated.is_active
+      );
+      user = hydrated;
+    }
+  }
 
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     res.status(401).json({ error: 'Invalid email/mobile or password.' });
@@ -165,7 +227,7 @@ router.post('/login', (req, res) => {
   setSessionCookie(res, token);
 
   const weddings = getAccessibleWeddings(user.id, user.email, user.role);
-  res.json({ user: authUser, weddings });
+  res.json({ user: authUser, token, weddings });
 });
 
 router.post('/logout', (_req, res) => {

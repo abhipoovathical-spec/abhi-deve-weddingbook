@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, setAuthToken } from '../lib/api';
 import { Language } from '../i18n/translations';
 
 export interface User {
@@ -74,6 +74,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         );
       }
     } catch {
+      setAuthToken(null);
       setUser(null);
       setWeddings([]);
       setActiveWeddingId('');
@@ -88,6 +89,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const logout = async () => {
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
+    setAuthToken(null);
     setUser(null);
     setWeddings([]);
     setActiveWeddingId('');

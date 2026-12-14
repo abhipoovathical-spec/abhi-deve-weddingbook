@@ -1,16 +1,27 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, setAuthToken } from '../lib/api';
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { BotanicalCorner, BotanicalDivider } from '../components/BotanicalDecor';
 import { LUXURY_EASE } from '../components/PageTransition';
 
 export const LoginPage: React.FC = () => {
-  const { refreshSession } = useAuth();
+  const { user, weddings, loading: authLoading, refreshSession } = useAuth();
   const navigate = useNavigate();
+
+  useEffect(() => {
+    if (authLoading || !user) return;
+    if (user.role === 'admin') {
+      navigate('/admin', { replace: true });
+    } else if (!weddings || weddings.length === 0) {
+      navigate('/setup', { replace: true });
+    } else {
+      navigate('/dashboard', { replace: true });
+    }
+  }, [authLoading, user, weddings, navigate]);
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
@@ -30,13 +41,14 @@ export const LoginPage: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      const data = await apiFetch<{ user: { role: string }; weddings: Wedding[] }>(
+      const data = await apiFetch<{ user: { role: string }; token?: string; weddings: Wedding[] }>(
         '/api/auth/login',
         {
           method: 'POST',
           body: JSON.stringify({ identifier, password }),
         }
       );
+      if (data.token) setAuthToken(data.token);
       await refreshSession();
       if (data.user.role === 'admin') {
         navigate('/admin');

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookHeart, Heart, ShieldCheck } from 'lucide-react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, setAuthToken } from '../lib/api';
 import { checkEmailClient, checkPhoneClient } from '../lib/validators';
 import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
@@ -44,10 +44,11 @@ export const RegisterPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ email: form.email, mobile: form.mobile }),
       });
-      await apiFetch('/api/auth/register', {
+      const reg = await apiFetch<{ token?: string }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(form),
       });
+      if (reg.token) setAuthToken(reg.token);
       await refreshSession();
       navigate('/setup');
     } catch (err) {

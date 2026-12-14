@@ -79,7 +79,8 @@ app.use(express.urlencoded({ extended: true }));
 
 const authLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: 300,
+  skip: (req) => req.path === '/me' || req.path === '/logout',
   standardHeaders: true,
   legacyHeaders: false,
 });

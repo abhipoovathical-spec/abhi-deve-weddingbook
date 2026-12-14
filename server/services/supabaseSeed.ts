@@ -35,19 +35,5 @@ export async function ensureSupabaseAdminSeed(): Promise<void> {
     } else {
       console.log('Supabase owner/admin account seeded:', adminEmail);
     }
-  } else {
-    const { error: updateError } = await supabaseAdmin
-      .from('users')
-      .update({
-        full_name: 'ABHINAND (Owner & Admin)',
-        password_hash: passwordHash,
-        role: 'admin',
-        is_active: true,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', existing.id);
-    if (updateError) {
-      console.warn('Supabase admin seed update warning:', updateError.message);
-    }
   }
 }

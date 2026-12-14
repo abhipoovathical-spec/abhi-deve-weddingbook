@@ -1,7 +1,8 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { env } from '../config/env.js';
+import { env, isSupabaseConfigured } from '../config/env.js';
 import { db } from '../db/database.js';
+import { supabaseAdmin } from '../services/supabase.js';
 
 export interface AuthUser {
   id: string;
@@ -32,18 +33,25 @@ export function signSessionToken(user: AuthUser): string {
   );
 }
 
+const isCookieSecure = env.isVercel || env.appUrl.startsWith('https://');
+
 export function setSessionCookie(res: Response, token: string): void {
   res.cookie(COOKIE_NAME, token, {
     httpOnly: true,
     sameSite: 'lax',
-    secure: env.nodeEnv === 'production',
+    secure: isCookieSecure,
     maxAge: 7 * 24 * 60 * 60 * 1000,
     path: '/',
   });
 }
 
 export function clearSessionCookie(res: Response): void {
-  res.clearCookie(COOKIE_NAME, { path: '/' });
+  res.clearCookie(COOKIE_NAME, {
+    httpOnly: true,
+    sameSite: 'lax',
+    secure: isCookieSecure,
+    path: '/',
+  });
 }
 
 export function extractToken(req: Request): string | null {
@@ -57,7 +65,11 @@ export function extractToken(req: Request): string | null {
   return null;
 }
 
-export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {
+export async function requireAuth(
+  req: AuthedRequest,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
   const token = extractToken(req);
   if (!token) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
@@ -65,13 +77,49 @@ export function requireAuth(req: AuthedRequest, res: Response, next: NextFunctio
   }
 
   try {
-    const payload = jwt.verify(token, env.jwtSecret) as { sub: string };
-    const user = db
+    const payload = jwt.verify(token, env.jwtSecret) as { sub: string; email?: string };
+    let user = db
       .prepare(
         `SELECT id, email, mobile, role, bride_name, groom_name, full_name, is_active
          FROM users WHERE id = ?`
       )
       .get(payload.sub) as (AuthUser & { is_active: number }) | undefined;
+
+    if (!user && isSupabaseConfigured && supabaseAdmin) {
+      const { data: sbUser } = await supabaseAdmin
+        .from('users')
+        .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+        .or(payload.email ? `id.eq.${payload.sub},email.eq.${payload.email}` : `id.eq.${payload.sub}`)
+        .maybeSingle();
+
+      if (sbUser) {
+        db.prepare(
+          `INSERT OR IGNORE INTO users
+           (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        ).run(
+          sbUser.id,
+          sbUser.bride_name || 'Bride',
+          sbUser.groom_name || 'Groom',
+          sbUser.full_name || 'Couple',
+          String(sbUser.email).toLowerCase(),
+          sbUser.mobile || '0000000000',
+          sbUser.password_hash || '',
+          sbUser.role || 'couple',
+          sbUser.is_active === false ? 0 : 1
+        );
+        user = {
+          id: sbUser.id,
+          email: String(sbUser.email).toLowerCase(),
+          mobile: sbUser.mobile || '',
+          role: sbUser.role || 'couple',
+          bride_name: sbUser.bride_name || 'Bride',
+          groom_name: sbUser.groom_name || 'Groom',
+          full_name: sbUser.full_name || 'Couple',
+          is_active: sbUser.is_active === false ? 0 : 1,
+        };
+      }
+    }
 
     if (!user || !user.is_active) {
       res.status(401).json({ error: 'Invalid or deactivated account session.' });
