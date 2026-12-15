@@ -4,7 +4,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
-import { supabaseAdmin } from '../services/supabase.js';
+import { supabaseAdmin, supabaseAuth } from '../services/supabase.js';
 import { sendPasswordResetOtp } from '../services/mailer.js';
 import {
   validateEmailAuthenticity,
@@ -120,6 +120,19 @@ router.post('/register', async (req, res) => {
       .then(({ error }) => {
         if (error) console.warn('Supabase user register sync warning:', error.message);
       });
+
+    // Also provision user in Supabase Auth so password recovery works seamlessly
+    supabaseAdmin.auth.admin
+      .createUser({
+        email: normalizedEmail,
+        password,
+        email_confirm: true,
+        user_metadata: {
+          full_name: fullName,
+          role: 'couple',
+        },
+      })
+      .catch(() => undefined);
   }
 
   const token = signSessionToken(authUser);
@@ -198,7 +211,41 @@ router.post('/login', async (req, res) => {
     }
   }
 
-  if (!user || !bcrypt.compareSync(password, user.password_hash)) {
+  if (!user) {
+    res.status(401).json({ error: 'Invalid email/mobile or password.' });
+    return;
+  }
+
+  let authenticated = false;
+  if (isSupabaseConfigured && supabaseAuth) {
+    const { data: sbAuthData, error: sbAuthErr } = await supabaseAuth.auth.signInWithPassword({
+      email: user.email,
+      password,
+    });
+    if (!sbAuthErr && sbAuthData?.user) {
+      authenticated = true;
+    }
+  }
+
+  // Legacy fallback only if user has not switched to Supabase Auth password reset
+  if (!authenticated && user.password_hash !== '__SUPABASE_AUTH__') {
+    if (user.password_hash && bcrypt.compareSync(password, user.password_hash)) {
+      authenticated = true;
+      // Lazily ensure legacy user exists in Supabase Auth for future recovery
+      if (isSupabaseConfigured && supabaseAdmin) {
+        supabaseAdmin.auth.admin
+          .createUser({
+            email: user.email,
+            password,
+            email_confirm: true,
+            user_metadata: { full_name: user.full_name, role: user.role },
+          })
+          .catch(() => undefined);
+      }
+    }
+  }
+
+  if (!authenticated) {
     res.status(401).json({ error: 'Invalid email/mobile or password.' });
     return;
   }
@@ -239,6 +286,77 @@ router.get('/me', requireAuth, (req: AuthedRequest, res) => {
   const user = req.user!;
   const weddings = getAccessibleWeddings(user.id, user.email, user.role);
   res.json({ user, weddings });
+});
+
+router.post('/prepare-recovery', async (req, res) => {
+  const email = String(req.body?.email || '').trim().toLowerCase();
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    res.status(400).json({ error: 'Please enter a valid registered email address.' });
+    return;
+  }
+
+  let user = db
+    .prepare('SELECT id, email, full_name, role FROM users WHERE LOWER(email) = ?')
+    .get(email) as { id: string; email: string; full_name: string; role: string } | undefined;
+
+  if (!user && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbUser } = await supabaseAdmin
+      .from('users')
+      .select('id, email, full_name, role')
+      .eq('email', email)
+      .maybeSingle();
+    if (sbUser) {
+      user = {
+        id: sbUser.id,
+        email: String(sbUser.email).toLowerCase(),
+        full_name: sbUser.full_name || 'User',
+        role: sbUser.role || 'couple',
+      };
+    }
+  }
+
+  if (!user) {
+    res.status(404).json({ error: 'No registered account found with this email address.' });
+    return;
+  }
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    await supabaseAdmin.auth.admin
+      .createUser({
+        email: user.email,
+        email_confirm: true,
+        user_metadata: { full_name: user.full_name, role: user.role },
+      })
+      .catch(() => undefined);
+  }
+
+  res.json({ ok: true });
+});
+
+router.post('/mark-supabase-reset', async (req, res) => {
+  const accessToken = String(req.body?.accessToken || '').trim();
+  if (!accessToken || !isSupabaseConfigured || !supabaseAdmin) {
+    res.status(401).json({ error: 'Valid Supabase recovery session is required.' });
+    return;
+  }
+
+  const { data, error } = await supabaseAdmin.auth.getUser(accessToken);
+  if (error || !data?.user?.email) {
+    res.status(401).json({ error: 'Invalid or expired Supabase recovery session.' });
+    return;
+  }
+
+  const email = data.user.email.toLowerCase();
+  // Invalidate any legacy bcrypt hash so old passwords can no longer be used
+  db.prepare(`UPDATE users SET password_hash = '__SUPABASE_AUTH__', updated_at = datetime('now') WHERE LOWER(email) = ?`).run(
+    email
+  );
+  await supabaseAdmin
+    .from('users')
+    .update({ password_hash: '__SUPABASE_AUTH__', updated_at: new Date().toISOString() })
+    .eq('email', email);
+
+  res.json({ ok: true });
 });
 
 router.post('/forgot-password', async (req, res) => {

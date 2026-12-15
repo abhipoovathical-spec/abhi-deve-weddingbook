@@ -1,12 +1,10 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
 import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { BotanicalCorner, BotanicalDivider } from '../components/BotanicalDecor';
-import { LUXURY_EASE } from '../components/PageTransition';
 
 export const LoginPage: React.FC = () => {
   const { user, weddings, loading: authLoading, refreshSession } = useAuth();
@@ -26,15 +24,6 @@ export const LoginPage: React.FC = () => {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
-
-  const [forgotOpen, setForgotOpen] = useState(false);
-  const [resetEmail, setResetEmail] = useState('');
-  const [otpSent, setOtpSent] = useState(false);
-  const [otpCode, setOtpCode] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [resetMsg, setResetMsg] = useState('');
-  const [resetError, setResetError] = useState('');
-  const [resetBusy, setResetBusy] = useState(false);
 
   const submitLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,53 +50,6 @@ export const LoginPage: React.FC = () => {
       setError(err instanceof Error ? err.message : 'Login failed');
     } finally {
       setLoading(false);
-    }
-  };
-
-  const requestReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setResetMsg('');
-    setResetError('');
-    setResetBusy(true);
-    try {
-      const data = await apiFetch<{ message: string }>(
-        '/api/auth/forgot-password',
-        {
-          method: 'POST',
-          body: JSON.stringify({ email: resetEmail }),
-        }
-      );
-      setResetMsg(data.message);
-      setOtpSent(true);
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Failed to send OTP');
-    } finally {
-      setResetBusy(false);
-    }
-  };
-
-  const completeReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setResetMsg('');
-    setResetError('');
-    setResetBusy(true);
-    try {
-      const data = await apiFetch<{ message: string }>('/api/auth/reset-password', {
-        method: 'POST',
-        body: JSON.stringify({ email: resetEmail, otp: otpCode, newPassword }),
-      });
-      setResetMsg(data.message);
-      setTimeout(() => {
-        setForgotOpen(false);
-        setOtpSent(false);
-        setOtpCode('');
-        setNewPassword('');
-        setResetMsg('');
-      }, 1400);
-    } catch (err) {
-      setResetError(err instanceof Error ? err.message : 'Reset failed');
-    } finally {
-      setResetBusy(false);
     }
   };
 
@@ -175,18 +117,9 @@ export const LoginPage: React.FC = () => {
               </div>
 
               <div>
-                <div className="flex items-center justify-between">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#77776F]">
-                    Password
-                  </label>
-                  <button
-                    type="button"
-                    onClick={() => setForgotOpen(true)}
-                    className="text-xs font-medium text-[#667765] hover:underline"
-                  >
-                    Forgot Password?
-                  </button>
-                </div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-[#77776F]">
+                  Password
+                </label>
                 <div className="relative mt-1.5">
                   <KeyRound className="absolute left-3.5 top-3.5 h-4 w-4 text-[#899889]" />
                   <input
@@ -197,6 +130,14 @@ export const LoginPage: React.FC = () => {
                     placeholder="Enter your password"
                     className="w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] py-3 pl-10 pr-4 text-sm text-[#34372F] outline-none transition focus:border-[#899889] focus:bg-white"
                   />
+                </div>
+                <div className="mt-2 flex justify-end">
+                  <Link
+                    to="/forgot-password"
+                    className="text-xs font-medium text-[#667765] underline-offset-4 hover:underline"
+                  >
+                    Forgot Password?
+                  </Link>
                 </div>
               </div>
 
@@ -232,130 +173,6 @@ export const LoginPage: React.FC = () => {
           </div>
         </div>
       </div>
-
-      <AnimatePresence>
-        {forgotOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-[#34372F]/60 p-4 backdrop-blur-sm"
-          >
-            <motion.div
-              initial={{ opacity: 0, scale: 0.96, y: 10 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.96, y: 8 }}
-              transition={{ duration: 0.28, ease: LUXURY_EASE }}
-              className="max-h-[90dvh] w-full max-w-md overflow-y-auto rounded-2xl border border-[#E4DFD2] bg-white p-6 shadow-2xl"
-            >
-              <h3 className="font-display text-xl font-bold text-[#34372F]">Forgot Password</h3>
-              <p className="mt-1 text-xs text-[#77776F]">
-                {otpSent
-                  ? 'Enter the 6-digit OTP sent to your registered Gmail and choose a new password.'
-                  : 'Enter your registered Gmail to receive a 6-digit verification OTP.'}
-              </p>
-
-              {!otpSent ? (
-                <form onSubmit={requestReset} className="mt-4 space-y-3">
-                  <label className="block text-xs font-semibold uppercase tracking-wider text-[#77776F]">
-                    Enter your registered Gmail
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={resetEmail}
-                    onChange={(e) => setResetEmail(e.target.value)}
-                    placeholder="yourname@gmail.com"
-                    className="w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#899889]"
-                  />
-                  <button
-                    type="submit"
-                    disabled={resetBusy}
-                    className="w-full rounded-xl bg-[#C5AD82] py-2.5 text-xs font-bold uppercase tracking-wider text-[#34372F] transition hover:bg-[#DDD0B6] disabled:opacity-60"
-                  >
-                    {resetBusy ? 'Sending OTP...' : 'Send 6-Digit OTP'}
-                  </button>
-                </form>
-              ) : (
-                <form onSubmit={completeReset} className="mt-4 space-y-3">
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#77776F]">
-                      6-Digit Gmail OTP
-                    </label>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      required
-                      value={otpCode}
-                      onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="123456"
-                      className="mt-1 w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-center font-mono text-lg tracking-[0.4em] outline-none focus:border-[#899889]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-[#77776F]">
-                      New Password
-                    </label>
-                    <input
-                      type="password"
-                      required
-                      minLength={8}
-                      value={newPassword}
-                      onChange={(e) => setNewPassword(e.target.value)}
-                      placeholder="Min 8 characters"
-                      className="mt-1 w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm outline-none focus:border-[#899889]"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={resetBusy}
-                    className="w-full rounded-xl bg-[#667765] py-3 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#777B55] disabled:opacity-60"
-                  >
-                    {resetBusy ? 'Updating Password...' : 'Update Your Password'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOtpSent(false);
-                      setResetError('');
-                      setResetMsg('');
-                    }}
-                    className="w-full text-center text-xs font-medium text-[#667765] hover:underline"
-                  >
-                    Resend / Change Gmail
-                  </button>
-                </form>
-              )}
-
-              {resetError && (
-                <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-xs font-medium text-rose-700">
-                  {resetError}
-                </p>
-              )}
-
-              {resetMsg && (
-                <p className="mt-3 rounded-lg bg-[#EEF1EC] px-3 py-2 text-xs font-medium text-[#667765]">
-                  {resetMsg}
-                </p>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  setForgotOpen(false);
-                  setOtpSent(false);
-                  setResetError('');
-                  setResetMsg('');
-                }}
-                className="mt-4 w-full text-center text-xs text-[#77776F] hover:underline"
-              >
-                Close
-              </button>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
     </div>
   );
 };
