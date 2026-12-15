@@ -843,11 +843,11 @@ export async function clearAllUserData(options?: { keepSubAdmins?: boolean }): P
   if (!existingLocalAdmin) {
     db.prepare(
       `INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
-       VALUES (?, 'Platform', 'Owner', 'ABHINAND (Super Admin)', ?, '9847000001', ?, 'admin', 1)`
+       VALUES (?, 'Platform', 'Owner', 'ABHINAND (Super Admin)', ?, '8590172882', ?, 'admin', 1)`
     ).run(superAdminUuid, superAdminEmail, superAdminHash);
   } else {
     db.prepare(
-      `UPDATE users SET password_hash = ?, role = 'admin', is_active = 1, updated_at = datetime('now') WHERE id = ?`
+      `UPDATE users SET full_name = 'ABHINAND (Super Admin)', mobile = '8590172882', password_hash = ?, role = 'admin', is_active = 1, updated_at = datetime('now') WHERE id = ?`
     ).run(superAdminHash, existingLocalAdmin.id);
   }
 
@@ -932,7 +932,7 @@ export async function clearAllUserData(options?: { keepSubAdmins?: boolean }): P
         groom_name: 'Owner',
         full_name: 'ABHINAND (Super Admin)',
         email: superAdminEmail,
-        mobile: '9847000001',
+        mobile: '8590172882',
         password_hash: superAdminHash,
         role: 'admin',
         is_active: true,

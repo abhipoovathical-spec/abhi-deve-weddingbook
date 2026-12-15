@@ -29,7 +29,7 @@ export async function ensureSupabaseAdminSeed(): Promise<void> {
       groom_name: 'Owner',
       full_name: 'ABHINAND (Super Admin)',
       email: adminEmail,
-      mobile: '9847000001',
+      mobile: '8590172882',
       password_hash: passwordHash,
       role: 'admin',
       is_active: true,
@@ -44,6 +44,8 @@ export async function ensureSupabaseAdminSeed(): Promise<void> {
       .from('users')
       .update({
         auth_uid: existing.auth_uid || adminUuid,
+        full_name: 'ABHINAND (Super Admin)',
+        mobile: '8590172882',
         role: 'admin',
         is_active: true,
         password_hash: passwordHash,

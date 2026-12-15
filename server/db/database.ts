@@ -515,13 +515,13 @@ function cleanupDemoAndSeedAdmin(): void {
       'Owner',
       'ABHINAND (Super Admin)',
       adminEmail,
-      '9847000001',
+      '8590172882',
       adminHash
     );
   } else {
     db.prepare(`
       UPDATE users
-      SET password_hash = ?, role = 'admin', is_active = 1, updated_at = datetime('now')
+      SET full_name = 'ABHINAND (Super Admin)', mobile = '8590172882', password_hash = ?, role = 'admin', is_active = 1, updated_at = datetime('now')
       WHERE id = ?
     `).run(adminHash, existingAdmin.id);
   }
