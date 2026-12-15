@@ -97,7 +97,9 @@ export const InviteCardPage: React.FC = () => {
 
   useEffect(() => {
     setLoading(true);
-    apiFetch<{ card: WeddingCard }>(`/api/cards/public/${slug}`)
+    setError('');
+    const cleanSlug = encodeURIComponent(String(slug || '').trim());
+    apiFetch<{ card: WeddingCard }>(`/api/cards/public/${cleanSlug}`)
       .then((res) => setCard(res.card))
       .catch((err) => setError(err instanceof Error ? err.message : 'Invitation not found'))
       .finally(() => setLoading(false));

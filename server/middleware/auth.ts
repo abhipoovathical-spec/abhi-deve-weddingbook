@@ -3,7 +3,7 @@ import jwt from 'jsonwebtoken';
 import { env, isSupabaseConfigured } from '../config/env.js';
 import { db } from '../db/database.js';
 import { supabaseAdmin } from '../services/supabase.js';
-import { hydrateWeddingDetails } from '../services/supabaseSync.js';
+import { ensureUserInSupabase, hydrateWeddingDetails } from '../services/supabaseSync.js';
 
 export interface AuthUser {
   id: string;
@@ -115,11 +115,21 @@ export async function requireAuth(
       | undefined;
 
     if (!user && isSupabaseConfigured && supabaseAdmin) {
-      const { data: sbUser } = await supabaseAdmin
+      let sbUser: Record<string, unknown> | null = null;
+      const byId = await supabaseAdmin
         .from('users')
         .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
-        .or(payload.email ? `id.eq.${payload.sub},email.eq.${payload.email}` : `id.eq.${payload.sub}`)
+        .eq('id', payload.sub)
         .maybeSingle();
+      sbUser = (byId.data as Record<string, unknown> | null) || null;
+      if (!sbUser && payload.email) {
+        const byEmail = await supabaseAdmin
+          .from('users')
+          .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+          .ilike('email', payload.email)
+          .maybeSingle();
+        sbUser = (byEmail.data as Record<string, unknown> | null) || null;
+      }
 
       if (sbUser) {
         db.prepare(
@@ -138,30 +148,39 @@ export async function requireAuth(
           sbUser.is_active === false ? 0 : 1
         );
         user = {
-          id: sbUser.id,
+          id: String(sbUser.id),
           email: String(sbUser.email).toLowerCase(),
-          mobile: sbUser.mobile || '',
-          role: sbUser.role || 'couple',
-          bride_name: sbUser.bride_name || 'Bride',
-          groom_name: sbUser.groom_name || 'Groom',
-          full_name: sbUser.full_name || 'Couple',
+          mobile: String(sbUser.mobile || ''),
+          role: (sbUser.role as AuthUser['role']) || 'couple',
+          bride_name: String(sbUser.bride_name || 'Bride'),
+          groom_name: String(sbUser.groom_name || 'Groom'),
+          full_name: String(sbUser.full_name || 'Couple'),
           is_active: sbUser.is_active === false ? 0 : 1,
         };
       } else if (payload.email) {
-        // Fallback: hydrate directly from Supabase Auth user_metadata if public.users isn't created yet
+        // Fallback: hydrate directly from Supabase Auth user_metadata and ensure public.users exists
         const { data: sbAuth } = await supabaseAdmin.auth.getUser(token).catch(() => ({ data: { user: null } }));
         const authUserRow = sbAuth?.user;
         if (authUserRow?.email) {
           const meta = (authUserRow.user_metadata || {}) as Record<string, string>;
-          const hydratedId = authUserRow.id;
           const hydratedEmail = authUserRow.email.toLowerCase();
           const hydratedMobile = meta.mobile || `90${Date.now().toString().slice(-8)}`;
+          const canonicalId = await ensureUserInSupabase({
+            id: authUserRow.id,
+            auth_uid: authUserRow.id,
+            email: hydratedEmail,
+            mobile: hydratedMobile,
+            role: meta.role || 'couple',
+            bride_name: meta.bride_name || 'Bride',
+            groom_name: meta.groom_name || 'Groom',
+            full_name: meta.full_name || 'Couple',
+          });
           db.prepare(
             `INSERT OR IGNORE INTO users
              (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
              VALUES (?, ?, ?, ?, ?, ?, '__SUPABASE_AUTH__', ?, 1)`
           ).run(
-            hydratedId,
+            canonicalId,
             meta.bride_name || 'Bride',
             meta.groom_name || 'Groom',
             meta.full_name || 'Couple',
@@ -170,9 +189,9 @@ export async function requireAuth(
             meta.role || 'couple'
           );
           user = {
-            id: hydratedId,
+            id: canonicalId,
             email: hydratedEmail,
-            mobile: meta.mobile || '',
+            mobile: hydratedMobile,
             role: (meta.role as AuthUser['role']) || 'couple',
             bride_name: meta.bride_name || 'Bride',
             groom_name: meta.groom_name || 'Groom',

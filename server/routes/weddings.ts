@@ -11,6 +11,7 @@ import { uploadWeddingPhotos } from '../middleware/upload.js';
 import { saveUploadedImage } from '../services/storage.js';
 import { hydrateAndGetWeddings } from './auth.js';
 import {
+  ensureUserInSupabase,
   hydrateWeddingDetails,
   invalidateWeddingHydration,
   syncUpdate,
@@ -101,133 +102,139 @@ router.post(
     const coupleFile = files.couplePhoto?.[0];
 
     const weddingId = generateId('wed');
+    const canonicalOwnerId = await ensureUserInSupabase(req.user!);
     const weddingCode = nextWeddingCode();
     const slug = buildSlug(data.groomName, data.brideName, data.customSlug);
     const coverPhotoUrl = coverFile ? await saveUploadedImage(coverFile, 'weddings') : null;
     const couplePhotoUrl = coupleFile ? await saveUploadedImage(coupleFile, 'weddings') : null;
 
-    db.prepare(`
-      INSERT INTO weddings (
-        id, wedding_code, slug, owner_user_id, bride_name, groom_name,
-        wedding_date, venue, city, welcome_message, cover_photo_url, couple_photo_url,
-        upi_id, upi_payee_name, upi_note, subscription_tier, status, is_demo
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
-    `).run(
-      weddingId,
-      weddingCode,
-      slug,
-      req.user!.id,
-      data.brideName,
-      data.groomName,
-      data.weddingDate,
-      data.venue,
-      data.city,
-      data.welcomeMessage,
-      coverPhotoUrl,
-      couplePhotoUrl,
-      data.upiId || null,
-      data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
-      data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
-      data.subscriptionTier
-    );
-
-    const memberId = generateId('wm');
-    db.prepare(`
-      INSERT INTO wedding_members (id, wedding_id, user_id, invited_email, role, status, invited_by)
-      VALUES (?, ?, ?, ?, 'owner', 'active', ?)
-    `).run(memberId, weddingId, req.user!.id, req.user!.email, req.user!.id);
-
-    const qrId = generateId('qr');
-    const qrToken = crypto.randomBytes(12).toString('hex');
-    const targetUrl = `${env.appUrl}/w/${slug}`;
-    db.prepare(`
-      INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
-      VALUES (?, ?, ?, ?, 1, 0, 1)
-    `).run(qrId, weddingId, qrToken, targetUrl);
-
-    const planPrices = { starter: 0, royal: 1999, heritage: 4999 };
-    const subId = generateId('sub');
-    db.prepare(`
-      INSERT INTO subscriptions (id, wedding_id, plan_name, amount_inr, status)
-      VALUES (?, ?, ?, ?, 'active')
-    `).run(
-      subId,
-      weddingId,
-      data.subscriptionTier,
-      planPrices[data.subscriptionTier]
-    );
-
-    const notifId = generateId('notif');
-    const notifTitle = 'Wedding Book Created';
-    const notifMsg = `Your digital wedding book (${weddingCode}) is live at /w/${slug}. Download your QR code to share with guests!`;
-    db.prepare(`
-      INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
-      VALUES (?, ?, ?, ?, ?, 'system')
-    `).run(notifId, weddingId, req.user!.id, notifTitle, notifMsg);
-
-    const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
-
-    if (isSupabaseConfigured && supabaseAdmin) {
-      await syncUpsert('weddings', {
-        id: weddingId,
-        wedding_code: weddingCode,
+    db.exec('PRAGMA foreign_keys = OFF;');
+    try {
+      db.prepare(`
+        INSERT INTO weddings (
+          id, wedding_code, slug, owner_user_id, bride_name, groom_name,
+          wedding_date, venue, city, welcome_message, cover_photo_url, couple_photo_url,
+          upi_id, upi_payee_name, upi_note, subscription_tier, status, is_demo
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', 0)
+      `).run(
+        weddingId,
+        weddingCode,
         slug,
-        owner_user_id: req.user!.id,
-        bride_name: data.brideName,
-        groom_name: data.groomName,
-        wedding_date: data.weddingDate,
-        venue: data.venue,
-        city: data.city,
-        welcome_message: data.welcomeMessage,
-        cover_photo_url: coverPhotoUrl,
-        couple_photo_url: couplePhotoUrl,
-        upi_id: data.upiId || null,
-        upi_payee_name: data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
-        upi_note: data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
-        subscription_tier: data.subscriptionTier,
-        status: 'active',
-        is_demo: false,
-      });
-      await Promise.all([
-        syncUpsert('wedding_members', {
-          id: memberId,
-          wedding_id: weddingId,
-          user_id: req.user!.id,
-          invited_email: req.user!.email,
-          role: 'owner',
-          status: 'active',
-          invited_by: req.user!.id,
-        }),
-        syncUpsert('qr_codes', {
-          id: qrId,
-          wedding_id: weddingId,
-          qr_token: qrToken,
-          target_url: targetUrl,
-          version: 1,
-          scan_count: 0,
-          is_active: true,
-        }),
-        syncUpsert('subscriptions', {
-          id: subId,
-          wedding_id: weddingId,
-          plan_name: data.subscriptionTier,
-          amount_inr: planPrices[data.subscriptionTier],
-          status: 'active',
-        }),
-        syncUpsert('notifications', {
-          id: notifId,
-          wedding_id: weddingId,
-          user_id: req.user!.id,
-          title: notifTitle,
-          message: notifMsg,
-          type: 'system',
-          is_read: false,
-        }),
-      ]);
-      invalidateWeddingHydration(weddingId);
-    }
+        canonicalOwnerId,
+        data.brideName,
+        data.groomName,
+        data.weddingDate,
+        data.venue,
+        data.city,
+        data.welcomeMessage,
+        coverPhotoUrl,
+        couplePhotoUrl,
+        data.upiId || null,
+        data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
+        data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
+        data.subscriptionTier
+      );
 
-    res.status(201).json({ wedding, targetUrl });
+      const memberId = generateId('wm');
+      db.prepare(`
+        INSERT INTO wedding_members (id, wedding_id, user_id, invited_email, role, status, invited_by)
+        VALUES (?, ?, ?, ?, 'owner', 'active', ?)
+      `).run(memberId, weddingId, canonicalOwnerId, req.user!.email, canonicalOwnerId);
+
+      const qrId = generateId('qr');
+      const qrToken = crypto.randomBytes(12).toString('hex');
+      const targetUrl = `${env.appUrl}/w/${slug}`;
+      db.prepare(`
+        INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
+        VALUES (?, ?, ?, ?, 1, 0, 1)
+      `).run(qrId, weddingId, qrToken, targetUrl);
+
+      const planPrices = { starter: 0, royal: 1999, heritage: 4999 };
+      const subId = generateId('sub');
+      db.prepare(`
+        INSERT INTO subscriptions (id, wedding_id, plan_name, amount_inr, status)
+        VALUES (?, ?, ?, ?, 'active')
+      `).run(
+        subId,
+        weddingId,
+        data.subscriptionTier,
+        planPrices[data.subscriptionTier]
+      );
+
+      const notifId = generateId('notif');
+      const notifTitle = 'Wedding Book Created';
+      const notifMsg = `Your digital wedding book (${weddingCode}) is live at /w/${slug}. Download your QR code to share with guests!`;
+      db.prepare(`
+        INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
+        VALUES (?, ?, ?, ?, ?, 'system')
+      `).run(notifId, weddingId, canonicalOwnerId, notifTitle, notifMsg);
+
+      const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
+
+      if (isSupabaseConfigured && supabaseAdmin) {
+        await syncUpsert('weddings', {
+          id: weddingId,
+          wedding_code: weddingCode,
+          slug,
+          owner_user_id: canonicalOwnerId,
+          bride_name: data.brideName,
+          groom_name: data.groomName,
+          wedding_date: data.weddingDate,
+          venue: data.venue,
+          city: data.city,
+          welcome_message: data.welcomeMessage,
+          cover_photo_url: coverPhotoUrl,
+          couple_photo_url: couplePhotoUrl,
+          upi_id: data.upiId || null,
+          upi_payee_name: data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
+          upi_note: data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
+          subscription_tier: data.subscriptionTier,
+          status: 'active',
+          is_demo: false,
+        });
+        await Promise.all([
+          syncUpsert('wedding_members', {
+            id: memberId,
+            wedding_id: weddingId,
+            user_id: canonicalOwnerId,
+            invited_email: req.user!.email,
+            role: 'owner',
+            status: 'active',
+            invited_by: canonicalOwnerId,
+          }),
+          syncUpsert('qr_codes', {
+            id: qrId,
+            wedding_id: weddingId,
+            qr_token: qrToken,
+            target_url: targetUrl,
+            version: 1,
+            scan_count: 0,
+            is_active: true,
+          }),
+          syncUpsert('subscriptions', {
+            id: subId,
+            wedding_id: weddingId,
+            plan_name: data.subscriptionTier,
+            amount_inr: planPrices[data.subscriptionTier],
+            status: 'active',
+          }),
+          syncUpsert('notifications', {
+            id: notifId,
+            wedding_id: weddingId,
+            user_id: canonicalOwnerId,
+            title: notifTitle,
+            message: notifMsg,
+            type: 'system',
+            is_read: false,
+          }),
+        ]);
+        invalidateWeddingHydration(weddingId);
+      }
+
+      res.status(201).json({ wedding, targetUrl });
+    } finally {
+      db.exec('PRAGMA foreign_keys = ON;');
+    }
   }
 );
 

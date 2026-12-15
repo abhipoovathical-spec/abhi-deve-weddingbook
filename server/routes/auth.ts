@@ -5,7 +5,12 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin, supabaseAuth } from '../services/supabase.js';
-import { hydrateUserWeddingsFromSupabase, syncUpdate } from '../services/supabaseSync.js';
+import {
+  ensureUserInSupabase,
+  hydrateUserWeddingsFromSupabase,
+  syncUpdate,
+  syncUpsert,
+} from '../services/supabaseSync.js';
 import { sendPasswordResetOtp } from '../services/mailer.js';
 import {
   validateEmailAuthenticity,
@@ -67,44 +72,30 @@ router.post('/register', async (req, res) => {
   const normalizedEmail = emailCheck.normalized;
   const normalizedMobile = phoneCheck.normalized;
 
-  const existing = db
+  let existing = db
     .prepare('SELECT id FROM users WHERE LOWER(email) = ? OR mobile = ?')
     .get(normalizedEmail, normalizedMobile);
+
+  if (!existing && isSupabaseConfigured && supabaseAdmin) {
+    const [{ data: byEmail }, { data: byMobile }] = await Promise.all([
+      supabaseAdmin.from('users').select('id').ilike('email', normalizedEmail).maybeSingle(),
+      supabaseAdmin.from('users').select('id').eq('mobile', normalizedMobile).maybeSingle(),
+    ]);
+    existing = byEmail || byMobile || undefined;
+  }
 
   if (existing) {
     res.status(409).json({ error: 'An account with this email or mobile number already exists.' });
     return;
   }
 
-  const userId = generateId('user');
   const passwordHash = bcrypt.hashSync(password, 10);
   const fullName = `${groomName} & ${brideName}`;
-
-  db.prepare(`
-    INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'couple')
-  `).run(userId, brideName, groomName, fullName, normalizedEmail, normalizedMobile, passwordHash);
-
-  // Link any pending family member invitations for this email
-  db.prepare(`
-    UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
-  `).run(userId, normalizedEmail);
-  void syncUpdate('wedding_members', { user_id: userId }, { invited_email: normalizedEmail });
-
-  const authUser = {
-    id: userId,
-    email: normalizedEmail,
-    mobile: normalizedMobile,
-    role: 'couple' as const,
-    bride_name: brideName,
-    groom_name: groomName,
-    full_name: fullName,
-  };
 
   let supabaseSession: { access_token: string; refresh_token: string } | null = null;
   let authUid: string | null = null;
 
-  // Sync newly registered user to Supabase Auth & public.users so logins survive restarts
+  // Create Supabase Auth user first so users.id matches auth.users.id across cold starts
   if (isSupabaseConfigured && supabaseAdmin) {
     const { data: createdAuth } = await supabaseAdmin.auth.admin
       .createUser({
@@ -134,28 +125,49 @@ router.post('/register', async (req, res) => {
         };
       }
     }
-
-    supabaseAdmin
-      .from('users')
-      .upsert(
-        {
-          id: userId,
-          auth_uid: authUid,
-          bride_name: brideName,
-          groom_name: groomName,
-          full_name: fullName,
-          email: normalizedEmail,
-          mobile: normalizedMobile,
-          password_hash: authUid ? '__SUPABASE_AUTH__' : passwordHash,
-          role: 'couple',
-          is_active: true,
-        },
-        { onConflict: 'email' }
-      )
-      .then(({ error }) => {
-        if (error) console.warn('Supabase user register sync warning:', error.message);
-      });
   }
+
+  const userId = authUid || generateId('user');
+
+  db.prepare(`
+    INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'couple')
+  `).run(userId, brideName, groomName, fullName, normalizedEmail, normalizedMobile, passwordHash);
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    await syncUpsert(
+      'users',
+      {
+        id: userId,
+        auth_uid: authUid,
+        bride_name: brideName,
+        groom_name: groomName,
+        full_name: fullName,
+        email: normalizedEmail,
+        mobile: normalizedMobile,
+        password_hash: authUid ? '__SUPABASE_AUTH__' : passwordHash,
+        role: 'couple',
+        is_active: true,
+      },
+      { onConflict: 'email' }
+    );
+  }
+
+  // Link any pending family member invitations for this email
+  db.prepare(`
+    UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
+  `).run(userId, normalizedEmail);
+  await syncUpdate('wedding_members', { user_id: userId }, { invited_email: normalizedEmail });
+
+  const authUser = {
+    id: userId,
+    email: normalizedEmail,
+    mobile: normalizedMobile,
+    role: 'couple' as const,
+    bride_name: brideName,
+    groom_name: groomName,
+    full_name: fullName,
+  };
 
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
@@ -196,21 +208,32 @@ router.post('/login', async (req, res) => {
 
   // Hydrate from Supabase if missing in local/ephemeral SQLite
   if (!user && isSupabaseConfigured && supabaseAdmin) {
-    const { data: sbUser } = await supabaseAdmin
-      .from('users')
-      .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
-      .or(`email.eq.${normalizedEmail},mobile.eq.${normalizedMobile}`)
-      .maybeSingle();
+    let sbUser: Record<string, unknown> | null = null;
+    if (normalizedEmail.includes('@')) {
+      const { data } = await supabaseAdmin
+        .from('users')
+        .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+        .ilike('email', normalizedEmail)
+        .maybeSingle();
+      sbUser = (data as Record<string, unknown> | null) || null;
+    } else {
+      const { data } = await supabaseAdmin
+        .from('users')
+        .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+        .eq('mobile', normalizedMobile)
+        .maybeSingle();
+      sbUser = (data as Record<string, unknown> | null) || null;
+    }
 
     if (sbUser) {
       const hydrated = {
-        id: sbUser.id,
-        bride_name: sbUser.bride_name || 'Bride',
-        groom_name: sbUser.groom_name || 'Groom',
-        full_name: sbUser.full_name || 'Couple',
+        id: String(sbUser.id),
+        bride_name: String(sbUser.bride_name || 'Bride'),
+        groom_name: String(sbUser.groom_name || 'Groom'),
+        full_name: String(sbUser.full_name || 'Couple'),
         email: String(sbUser.email).toLowerCase(),
-        mobile: sbUser.mobile || normalizedMobile,
-        password_hash: sbUser.password_hash || '',
+        mobile: String(sbUser.mobile || normalizedMobile),
+        password_hash: String(sbUser.password_hash || ''),
         role: (sbUser.role || 'couple') as 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin',
         is_active: sbUser.is_active === false ? 0 : 1,
       };
@@ -252,13 +275,25 @@ router.post('/login', async (req, res) => {
         }
         if (!user) {
           const meta = (sbAuthData.user.user_metadata || {}) as Record<string, string>;
-          const hydrated = {
+          const hydratedEmail = (sbAuthData.user.email || emailToSign).toLowerCase();
+          const hydratedMobile = meta.mobile || `90${Date.now().toString().slice(-8)}`;
+          const canonicalId = await ensureUserInSupabase({
             id: sbAuthData.user.id,
+            auth_uid: sbAuthData.user.id,
+            email: hydratedEmail,
+            mobile: hydratedMobile,
+            role: meta.role || 'couple',
             bride_name: meta.bride_name || 'Bride',
             groom_name: meta.groom_name || 'Groom',
             full_name: meta.full_name || 'Couple',
-            email: (sbAuthData.user.email || emailToSign).toLowerCase(),
-            mobile: meta.mobile || `90${Date.now().toString().slice(-8)}`,
+          });
+          const hydrated = {
+            id: canonicalId,
+            bride_name: meta.bride_name || 'Bride',
+            groom_name: meta.groom_name || 'Groom',
+            full_name: meta.full_name || 'Couple',
+            email: hydratedEmail,
+            mobile: hydratedMobile,
             password_hash: '__SUPABASE_AUTH__',
             role: (meta.role as 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin') || 'couple',
             is_active: 1,
@@ -347,7 +382,9 @@ router.post('/logout', (_req, res) => {
 router.get('/me', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.user!;
   const weddings = await hydrateAndGetWeddings(user.id, user.email, user.role);
-  res.json({ user, weddings });
+  const refreshedToken = signSessionToken(user);
+  setSessionCookie(res, refreshedToken);
+  res.json({ user, weddings, token: refreshedToken });
 });
 
 router.post('/prepare-recovery', async (req, res) => {

@@ -1,5 +1,5 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, getAuthToken, setAuthToken } from '../lib/api';
+import { ApiError, apiFetch, getAuthToken, setAuthToken } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { Language } from '../i18n/translations';
 
@@ -69,14 +69,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   };
 
   const refreshSession = useCallback(async () => {
-    try {
-      if (supabase) {
-        const { data: sbData } = await supabase.auth.getSession();
-        if (sbData.session?.access_token && !getAuthToken()) {
-          setAuthToken(sbData.session.access_token);
-        }
-      }
-      const data = await apiFetch<{ user: User; weddings: Wedding[] }>('/api/auth/me');
+    const applyAuthPayload = (data: { user: User; weddings: Wedding[]; token?: string }) => {
+      if (data.token) setAuthToken(data.token);
       setUser(data.user);
       setWeddings(data.weddings || []);
       if (data.weddings?.length) {
@@ -84,11 +78,45 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           prev && data.weddings.some((w) => w.id === prev) ? prev : data.weddings[0].id
         );
       }
-    } catch {
-      setAuthToken(null);
-      setUser(null);
-      setWeddings([]);
-      setActiveWeddingId('');
+    };
+
+    try {
+      if (supabase && !getAuthToken()) {
+        const { data: sbData } = await supabase.auth.getSession();
+        if (sbData.session?.access_token) {
+          setAuthToken(sbData.session.access_token);
+        }
+      }
+      const data = await apiFetch<{ user: User; weddings: Wedding[]; token?: string }>(
+        '/api/auth/me'
+      );
+      applyAuthPayload(data);
+    } catch (err) {
+      const status = err instanceof ApiError ? err.status : 0;
+      if ((status === 401 || status === 403) && supabase) {
+        try {
+          const { data: refreshed } = await supabase.auth.refreshSession();
+          const freshAccess = refreshed.session?.access_token;
+          if (freshAccess) {
+            setAuthToken(freshAccess);
+            const retryData = await apiFetch<{ user: User; weddings: Wedding[]; token?: string }>(
+              '/api/auth/me',
+              { headers: { Authorization: `Bearer ${freshAccess}` } }
+            );
+            applyAuthPayload(retryData);
+            return;
+          }
+        } catch {
+          // fall through to clearing invalid session
+        }
+      }
+
+      if (status === 401 || status === 403 || !getAuthToken()) {
+        setAuthToken(null);
+        setUser(null);
+        setWeddings([]);
+        setActiveWeddingId('');
+      }
     } finally {
       setLoading(false);
     }
@@ -108,11 +136,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         setActiveWeddingId('');
         return;
       }
-      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+      if (event === 'TOKEN_REFRESHED' && session?.access_token) {
         if (!getAuthToken()) {
           setAuthToken(session.access_token);
+          refreshSession();
         }
-        refreshSession();
       }
     });
 

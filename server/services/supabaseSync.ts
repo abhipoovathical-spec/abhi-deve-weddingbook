@@ -27,12 +27,69 @@ export async function syncUpsert(
   table: string,
   rows: Record<string, unknown> | Array<Record<string, unknown>>,
   options?: { onConflict?: string; ignoreDuplicates?: boolean }
-): Promise<void> {
-  if (!isSupabaseConfigured || !supabaseAdmin) return;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabaseAdmin) return { ok: true };
   const payload = Array.isArray(rows) ? rows : [rows];
-  if (payload.length === 0) return;
+  if (payload.length === 0) return { ok: true };
   const { error } = await supabaseAdmin.from(table).upsert(payload, options);
   logSyncWarning(table, error);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function ensureUserInSupabase(user: {
+  id: string;
+  email: string;
+  mobile: string;
+  role: string;
+  bride_name: string;
+  groom_name: string;
+  full_name: string;
+  auth_uid?: string | null;
+}): Promise<string> {
+  if (!isSupabaseConfigured || !supabaseAdmin) return user.id;
+
+  const email = user.email.toLowerCase();
+  const { data: existing } = await supabaseAdmin
+    .from('users')
+    .select('id, auth_uid')
+    .ilike('email', email)
+    .maybeSingle();
+
+  if (existing?.id) {
+    if (!existing.auth_uid && user.auth_uid) {
+      await supabaseAdmin.from('users').update({ auth_uid: user.auth_uid }).eq('id', existing.id);
+    }
+    return String(existing.id);
+  }
+
+  const localUser = db
+    .prepare('SELECT password_hash, is_active FROM users WHERE id = ? OR LOWER(email) = ?')
+    .get(user.id, email) as { password_hash?: string; is_active?: number } | undefined;
+
+  const { data: inserted, error } = await supabaseAdmin
+    .from('users')
+    .upsert(
+      {
+        id: user.id,
+        auth_uid: user.auth_uid || user.id,
+        bride_name: user.bride_name || 'Bride',
+        groom_name: user.groom_name || 'Groom',
+        full_name: user.full_name || 'Couple',
+        email,
+        mobile: user.mobile || `90${Date.now().toString().slice(-8)}`,
+        password_hash: localUser?.password_hash || '__SUPABASE_AUTH__',
+        role: user.role || 'couple',
+        is_active: localUser?.is_active !== 0,
+      },
+      { onConflict: 'email' }
+    )
+    .select('id')
+    .maybeSingle();
+
+  if (error) {
+    logSyncWarning('ensureUserInSupabase', error);
+  }
+  return inserted?.id ? String(inserted.id) : user.id;
 }
 
 export async function syncUpdate(
@@ -63,6 +120,30 @@ export async function syncDelete(
 }
 
 function upsertSqliteUser(u: Record<string, unknown>): void {
+  const email = String(u.email || '').toLowerCase();
+  const existingByEmail = email
+    ? (db.prepare('SELECT id FROM users WHERE LOWER(email) = ?').get(email) as { id: string } | undefined)
+    : undefined;
+  if (existingByEmail && existingByEmail.id !== u.id) {
+    db.prepare(
+      `UPDATE users SET
+         bride_name = ?, groom_name = ?, full_name = ?, mobile = ?,
+         password_hash = ?, role = ?, is_active = ?, updated_at = COALESCE(?, datetime('now'))
+       WHERE id = ?`
+    ).run(
+      u.bride_name || 'Bride',
+      u.groom_name || 'Groom',
+      u.full_name || 'Couple',
+      u.mobile || '',
+      u.password_hash || '__SUPABASE_AUTH__',
+      u.role || 'couple',
+      u.is_active === false ? 0 : 1,
+      u.updated_at || null,
+      existingByEmail.id
+    );
+    return;
+  }
+
   db.prepare(
     `INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active, created_at, updated_at)
      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
@@ -81,7 +162,7 @@ function upsertSqliteUser(u: Record<string, unknown>): void {
     u.bride_name || 'Bride',
     u.groom_name || 'Groom',
     u.full_name || 'Couple',
-    String(u.email || '').toLowerCase(),
+    email,
     u.mobile || '',
     u.password_hash || '__SUPABASE_AUTH__',
     u.role || 'couple',
@@ -89,6 +170,56 @@ function upsertSqliteUser(u: Record<string, unknown>): void {
     u.created_at || null,
     u.updated_at || null
   );
+}
+
+export function upsertSqliteWeddingCard(sbCard: Record<string, unknown>): void {
+  const scheduleStr = Array.isArray(sbCard.schedule_json)
+    ? JSON.stringify(sbCard.schedule_json)
+    : String(sbCard.schedule_json || '[]');
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    db.prepare(
+      `INSERT INTO wedding_cards (
+         id, wedding_id, user_id, slug, groom_name, bride_name,
+         marriage_date, wedding_time, venue_name, venue_address, maps_url,
+         schedule_json, invitation_message, rsvp_phone, theme, created_at, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now')), COALESCE(?, datetime('now')))
+       ON CONFLICT(id) DO UPDATE SET
+         wedding_id = excluded.wedding_id,
+         groom_name = excluded.groom_name,
+         bride_name = excluded.bride_name,
+         marriage_date = excluded.marriage_date,
+         wedding_time = excluded.wedding_time,
+         venue_name = excluded.venue_name,
+         venue_address = excluded.venue_address,
+         maps_url = excluded.maps_url,
+         schedule_json = excluded.schedule_json,
+         invitation_message = excluded.invitation_message,
+         rsvp_phone = excluded.rsvp_phone,
+         theme = excluded.theme,
+         updated_at = excluded.updated_at`
+    ).run(
+      sbCard.id,
+      sbCard.wedding_id || null,
+      sbCard.user_id,
+      sbCard.slug,
+      sbCard.groom_name,
+      sbCard.bride_name,
+      sbCard.marriage_date,
+      sbCard.wedding_time,
+      sbCard.venue_name,
+      sbCard.venue_address,
+      sbCard.maps_url || null,
+      scheduleStr,
+      sbCard.invitation_message,
+      sbCard.rsvp_phone || null,
+      sbCard.theme || 'royal_gold',
+      sbCard.created_at || null,
+      sbCard.updated_at || null
+    );
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 function upsertSqliteWedding(w: Record<string, unknown>): void {

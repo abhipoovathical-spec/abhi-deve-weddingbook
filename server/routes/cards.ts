@@ -5,7 +5,13 @@ import { db, generateId } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth } from '../middleware/auth.js';
-import { syncDelete, syncUpdate, syncUpsert } from '../services/supabaseSync.js';
+import {
+  ensureUserInSupabase,
+  syncDelete,
+  syncUpdate,
+  syncUpsert,
+  upsertSqliteWeddingCard,
+} from '../services/supabaseSync.js';
 import {
   validatePhoneAuthenticity,
   validatePlaceAuthenticity,
@@ -43,7 +49,7 @@ const weddingCardSchema = z.object({
   theme: z.enum(['royal_gold', 'floral_pastel', 'traditional']).default('royal_gold'),
 });
 
-function buildCardSlug(groom: string, bride: string): string {
+async function buildCardSlug(groom: string, bride: string): Promise<string> {
   const base =
     `${groom}-${bride}`
       .toLowerCase()
@@ -52,8 +58,17 @@ function buildCardSlug(groom: string, bride: string): string {
       .slice(0, 40) || 'wedding-invite';
   const suffix = crypto.randomBytes(2).toString('hex');
   const candidate = `${base}-${suffix}`;
-  const exists = db.prepare('SELECT id FROM wedding_cards WHERE slug = ?').get(candidate);
-  return exists ? `${base}-${crypto.randomBytes(3).toString('hex')}` : candidate;
+  const existsLocal = db.prepare('SELECT id FROM wedding_cards WHERE slug = ?').get(candidate);
+  if (existsLocal) return `${base}-${crypto.randomBytes(3).toString('hex')}`;
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const { data } = await supabaseAdmin
+      .from('wedding_cards')
+      .select('id')
+      .eq('slug', candidate)
+      .maybeSingle();
+    if (data) return `${base}-${crypto.randomBytes(3).toString('hex')}`;
+  }
+  return candidate;
 }
 
 function serializeCard(row: Record<string, unknown>) {
@@ -74,46 +89,25 @@ function serializeCard(row: Record<string, unknown>) {
 }
 
 function hydrateCardRow(sbCard: Record<string, unknown>) {
-  const scheduleStr = Array.isArray(sbCard.schedule_json)
-    ? JSON.stringify(sbCard.schedule_json)
-    : String(sbCard.schedule_json || '[]');
-  db.prepare(`
-    INSERT OR IGNORE INTO wedding_cards (
-      id, wedding_id, user_id, slug, groom_name, bride_name,
-      marriage_date, wedding_time, venue_name, venue_address, maps_url,
-      schedule_json, invitation_message, rsvp_phone, theme
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    sbCard.id,
-    sbCard.wedding_id || null,
-    sbCard.user_id,
-    sbCard.slug,
-    sbCard.groom_name,
-    sbCard.bride_name,
-    sbCard.marriage_date,
-    sbCard.wedding_time,
-    sbCard.venue_name,
-    sbCard.venue_address,
-    sbCard.maps_url || null,
-    scheduleStr,
-    sbCard.invitation_message,
-    sbCard.rsvp_phone || null,
-    sbCard.theme || 'royal_gold'
-  );
+  try {
+    upsertSqliteWeddingCard(sbCard);
+  } catch (err) {
+    console.warn('Card SQLite cache warning:', err);
+  }
 }
 
 // Public route: anyone with /invite/:slug can view permanently (even after the wedding date) without logging in
 router.get('/public/:slug', async (req, res) => {
   const slug = String(req.params.slug || '').trim();
   let card = db
-    .prepare('SELECT * FROM wedding_cards WHERE slug = ?')
+    .prepare('SELECT * FROM wedding_cards WHERE LOWER(slug) = LOWER(?)')
     .get(slug) as Record<string, unknown> | undefined;
 
   if (!card && isSupabaseConfigured && supabaseAdmin) {
     const { data: sbCard } = await supabaseAdmin
       .from('wedding_cards')
       .select('*')
-      .eq('slug', slug)
+      .ilike('slug', slug)
       .maybeSingle();
     if (sbCard) {
       hydrateCardRow(sbCard as Record<string, unknown>);
@@ -133,19 +127,22 @@ router.get('/public/:slug', async (req, res) => {
 router.get('/', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.user!;
   if (isSupabaseConfigured && supabaseAdmin) {
+    const canonicalUserId = await ensureUserInSupabase(user);
     const query =
       user.role === 'admin'
         ? supabaseAdmin.from('wedding_cards').select('*').order('created_at', { ascending: false })
         : supabaseAdmin
             .from('wedding_cards')
             .select('*')
-            .eq('user_id', user.id)
+            .eq('user_id', canonicalUserId)
             .order('created_at', { ascending: false });
-    const { data: sbCards } = await query;
-    if (sbCards?.length) {
+    const { data: sbCards, error } = await query;
+    if (!error && sbCards) {
       for (const c of sbCards) {
         hydrateCardRow(c as Record<string, unknown>);
       }
+      res.json({ cards: (sbCards as Array<Record<string, unknown>>).map(serializeCard) });
+      return;
     }
   }
 
@@ -185,41 +182,57 @@ router.post('/', requireAuth, async (req: AuthedRequest, res) => {
     return;
   }
   const id = generateId('card');
-  const slug = buildCardSlug(data.groomName, data.brideName);
+  const slug = await buildCardSlug(data.groomName, data.brideName);
+  const canonicalUserId = await ensureUserInSupabase(req.user!);
 
-  db.prepare(`
-    INSERT INTO wedding_cards (
-      id, wedding_id, user_id, slug, groom_name, bride_name,
-      marriage_date, wedding_time, venue_name, venue_address, maps_url,
-      schedule_json, invitation_message, rsvp_phone, theme
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    id,
-    data.weddingId || null,
-    req.user!.id,
-    slug,
-    data.groomName,
-    data.brideName,
-    data.marriageDate,
-    data.weddingTime,
-    data.venueName,
-    data.venueAddress,
-    data.mapsUrl || null,
-    JSON.stringify(data.schedule),
-    data.invitationMessage,
-    data.rsvpPhone || null,
-    data.theme
-  );
+  let linkedWeddingId: string | null = data.weddingId || null;
+  if (linkedWeddingId && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbWed } = await supabaseAdmin
+      .from('weddings')
+      .select('id')
+      .eq('id', linkedWeddingId)
+      .maybeSingle();
+    if (!sbWed) linkedWeddingId = null;
+  }
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    db.prepare(`
+      INSERT INTO wedding_cards (
+        id, wedding_id, user_id, slug, groom_name, bride_name,
+        marriage_date, wedding_time, venue_name, venue_address, maps_url,
+        schedule_json, invitation_message, rsvp_phone, theme
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(
+      id,
+      linkedWeddingId,
+      canonicalUserId,
+      slug,
+      data.groomName,
+      data.brideName,
+      data.marriageDate,
+      data.weddingTime,
+      data.venueName,
+      data.venueAddress,
+      data.mapsUrl || null,
+      JSON.stringify(data.schedule),
+      data.invitationMessage,
+      data.rsvpPhone || null,
+      data.theme
+    );
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 
   const created = db.prepare('SELECT * FROM wedding_cards WHERE id = ?').get(id) as Record<
     string,
     unknown
   >;
 
-  await syncUpsert('wedding_cards', {
+  const syncRes = await syncUpsert('wedding_cards', {
     id,
-    wedding_id: data.weddingId || null,
-    user_id: req.user!.id,
+    wedding_id: linkedWeddingId,
+    user_id: canonicalUserId,
     slug,
     groom_name: data.groomName,
     bride_name: data.brideName,
@@ -233,6 +246,11 @@ router.post('/', requireAuth, async (req: AuthedRequest, res) => {
     rsvp_phone: data.rsvpPhone || null,
     theme: data.theme,
   });
+
+  if (!syncRes.ok) {
+    res.status(500).json({ error: 'Unable to persist wedding card to cloud database. Please try again.' });
+    return;
+  }
 
   res.status(201).json({
     card: serializeCard(created),

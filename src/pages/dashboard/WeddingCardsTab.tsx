@@ -96,7 +96,10 @@ export const WeddingCardsTab: React.FC<{ standalone?: boolean }> = ({ standalone
     setLoading(true);
     apiFetch<{ cards: WeddingCard[] }>('/api/cards')
       .then((res) => setCards(res.cards))
-      .catch(() => setCards([]))
+      .catch((err) => {
+        setCards([]);
+        setError(err instanceof Error ? err.message : 'Unable to load wedding cards');
+      })
       .finally(() => setLoading(false));
   };
 
