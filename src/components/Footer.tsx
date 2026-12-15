@@ -121,7 +121,9 @@ export const Footer: React.FC = () => {
               </li>
               <li className="flex items-center gap-2">
                 <Phone className="h-4 w-4 text-[#C5AD82]" />
-                <span>+91 98470 01122 (Support)</span>
+                <a href="tel:+918590172882" className="hover:text-[#C5AD82]">
+                  +91 85901 72882 (Support)
+                </a>
               </li>
               <li className="flex items-center gap-2">
                 <MapPin className="h-4 w-4 text-[#C5AD82]" />
