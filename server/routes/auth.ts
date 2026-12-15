@@ -99,30 +99,12 @@ router.post('/register', async (req, res) => {
     full_name: fullName,
   };
 
-  // Sync newly registered user to Supabase so logins survive serverless restarts
-  if (isSupabaseConfigured && supabaseAdmin) {
-    supabaseAdmin
-      .from('users')
-      .upsert(
-        {
-          id: userId,
-          bride_name: brideName,
-          groom_name: groomName,
-          full_name: fullName,
-          email: normalizedEmail,
-          mobile: normalizedMobile,
-          password_hash: passwordHash,
-          role: 'couple',
-          is_active: true,
-        },
-        { onConflict: 'email' }
-      )
-      .then(({ error }) => {
-        if (error) console.warn('Supabase user register sync warning:', error.message);
-      });
+  let supabaseSession: { access_token: string; refresh_token: string } | null = null;
+  let authUid: string | null = null;
 
-    // Also provision user in Supabase Auth so password recovery works seamlessly
-    supabaseAdmin.auth.admin
+  // Sync newly registered user to Supabase Auth & public.users so logins survive restarts
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const { data: createdAuth } = await supabaseAdmin.auth.admin
       .createUser({
         email: normalizedEmail,
         password,
@@ -132,13 +114,48 @@ router.post('/register', async (req, res) => {
           role: 'couple',
         },
       })
-      .catch(() => undefined);
+      .catch(() => ({ data: { user: null } }));
+
+    authUid = createdAuth?.user?.id || null;
+
+    if (supabaseAuth) {
+      const { data: signInData } = await supabaseAuth.auth
+        .signInWithPassword({ email: normalizedEmail, password })
+        .catch(() => ({ data: { session: null } }));
+      if (signInData?.session) {
+        supabaseSession = {
+          access_token: signInData.session.access_token,
+          refresh_token: signInData.session.refresh_token,
+        };
+      }
+    }
+
+    supabaseAdmin
+      .from('users')
+      .upsert(
+        {
+          id: userId,
+          auth_uid: authUid,
+          bride_name: brideName,
+          groom_name: groomName,
+          full_name: fullName,
+          email: normalizedEmail,
+          mobile: normalizedMobile,
+          password_hash: authUid ? '__SUPABASE_AUTH__' : passwordHash,
+          role: 'couple',
+          is_active: true,
+        },
+        { onConflict: 'email' }
+      )
+      .then(({ error }) => {
+        if (error) console.warn('Supabase user register sync warning:', error.message);
+      });
   }
 
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
 
-  res.status(201).json({ user: authUser, token, hasWedding: false });
+  res.status(201).json({ user: authUser, token, supabaseSession, hasWedding: false });
 });
 
 router.post('/login', async (req, res) => {
@@ -217,6 +234,7 @@ router.post('/login', async (req, res) => {
   }
 
   let authenticated = false;
+  let supabaseSession: { access_token: string; refresh_token: string } | null = null;
   if (isSupabaseConfigured && supabaseAuth) {
     const { data: sbAuthData, error: sbAuthErr } = await supabaseAuth.auth.signInWithPassword({
       email: user.email,
@@ -224,6 +242,12 @@ router.post('/login', async (req, res) => {
     });
     if (!sbAuthErr && sbAuthData?.user) {
       authenticated = true;
+      if (sbAuthData.session) {
+        supabaseSession = {
+          access_token: sbAuthData.session.access_token,
+          refresh_token: sbAuthData.session.refresh_token,
+        };
+      }
     }
   }
 
@@ -273,8 +297,8 @@ router.post('/login', async (req, res) => {
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
 
-  const weddings = getAccessibleWeddings(user.id, user.email, user.role);
-  res.json({ user: authUser, token, weddings });
+  const weddings = await hydrateAndGetWeddings(user.id, user.email, user.role);
+  res.json({ user: authUser, token, supabaseSession, weddings });
 });
 
 router.post('/logout', (_req, res) => {
@@ -282,9 +306,9 @@ router.post('/logout', (_req, res) => {
   res.json({ ok: true });
 });
 
-router.get('/me', requireAuth, (req: AuthedRequest, res) => {
+router.get('/me', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.user!;
-  const weddings = getAccessibleWeddings(user.id, user.email, user.role);
+  const weddings = await hydrateAndGetWeddings(user.id, user.email, user.role);
   res.json({ user, weddings });
 });
 
@@ -499,6 +523,53 @@ export function getAccessibleWeddings(userId: string, email: string, role?: stri
        ORDER BY w.created_at DESC`
     )
     .all(userId, userId, email, userId);
+}
+
+export async function hydrateAndGetWeddings(userId: string, email: string, role?: string) {
+  let weddings = getAccessibleWeddings(userId, email, role);
+  if (weddings.length === 0 && isSupabaseConfigured && supabaseAdmin) {
+    const query =
+      role === 'admin'
+        ? supabaseAdmin.from('weddings').select('*').order('created_at', { ascending: false })
+        : supabaseAdmin
+            .from('weddings')
+            .select('*')
+            .eq('owner_user_id', userId)
+            .order('created_at', { ascending: false });
+    const { data: sbWeddings } = await query;
+    if (sbWeddings?.length) {
+      for (const w of sbWeddings) {
+        db.prepare(`
+          INSERT OR IGNORE INTO weddings (
+            id, wedding_code, slug, owner_user_id, bride_name, groom_name,
+            wedding_date, venue, city, welcome_message, cover_photo_url, couple_photo_url,
+            upi_id, upi_payee_name, upi_note, subscription_tier, status, is_demo
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `).run(
+          w.id,
+          w.wedding_code,
+          w.slug,
+          w.owner_user_id,
+          w.bride_name,
+          w.groom_name,
+          w.wedding_date,
+          w.venue,
+          w.city,
+          w.welcome_message,
+          w.cover_photo_url || null,
+          w.couple_photo_url || null,
+          w.upi_id || null,
+          w.upi_payee_name || null,
+          w.upi_note || null,
+          w.subscription_tier || 'royal',
+          w.status || 'active',
+          w.is_demo ? 1 : 0
+        );
+      }
+      weddings = getAccessibleWeddings(userId, email, role);
+    }
+  }
+  return weddings;
 }
 
 export default router;

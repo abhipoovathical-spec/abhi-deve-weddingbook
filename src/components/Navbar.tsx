@@ -107,7 +107,7 @@ export const Navbar: React.FC = () => {
               </Link>
               <button
                 type="button"
-                onClick={() => logout().then(() => navigate('/'))}
+                onClick={() => logout().then(() => navigate('/login'))}
                 className="inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full border border-[#E4DFD2] bg-white px-3.5 py-2 text-xs font-medium text-[#34372F] transition duration-300 hover:border-[#899889] hover:text-[#667765]"
               >
                 <LogOut className="h-3.5 w-3.5" />
@@ -193,13 +193,26 @@ export const Navbar: React.FC = () => {
               </button>
               <div className="mt-2 flex flex-col gap-2 border-t border-[#E4DFD2] pt-3">
                 {user ? (
-                  <Link
-                    to={user.role === 'admin' ? '/admin' : '/dashboard'}
-                    onClick={() => setMobileOpen(false)}
-                    className="rounded-xl bg-[#667765] px-4 py-2.5 text-center text-sm font-semibold text-white"
-                  >
-                    Open {user.role === 'admin' ? 'Admin Panel' : 'Couple Dashboard'}
-                  </Link>
+                  <>
+                    <Link
+                      to={user.role === 'admin' ? '/admin' : '/dashboard'}
+                      onClick={() => setMobileOpen(false)}
+                      className="rounded-xl bg-[#667765] px-4 py-2.5 text-center text-sm font-semibold text-white"
+                    >
+                      Open {user.role === 'admin' ? 'Admin Panel' : 'Couple Dashboard'}
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMobileOpen(false);
+                        logout().then(() => navigate('/login'));
+                      }}
+                      className="inline-flex items-center justify-center gap-2 rounded-xl border border-[#E4DFD2] bg-white px-4 py-2.5 text-sm font-semibold text-[#34372F]"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Logout
+                    </button>
+                  </>
                 ) : (
                   <>
                     <Link

@@ -198,6 +198,7 @@ ALTER TABLE public.gift_photos ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.qr_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.wedding_cards ENABLE ROW LEVEL SECURITY;
 
 -- Helper: Check if current authenticated user is an active member of a wedding
 CREATE OR REPLACE FUNCTION public.is_wedding_member(target_wedding_id UUID)
@@ -220,16 +221,40 @@ $$ LANGUAGE SQL SECURITY DEFINER STABLE;
 CREATE POLICY "Users read own profile" ON public.users
   FOR SELECT USING (auth_uid = auth.uid());
 
+CREATE POLICY "Users update own profile" ON public.users
+  FOR UPDATE USING (auth_uid = auth.uid());
+
 CREATE POLICY "Wedding members read wedding" ON public.weddings
   FOR SELECT USING (public.is_wedding_member(id));
+
+CREATE POLICY "Users create own wedding" ON public.weddings
+  FOR INSERT WITH CHECK (
+    EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
+  );
 
 CREATE POLICY "Wedding owners update wedding" ON public.weddings
   FOR UPDATE USING (
     EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
   );
 
+CREATE POLICY "Wedding owners delete wedding" ON public.weddings
+  FOR DELETE USING (
+    EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
+  );
+
+CREATE POLICY "Users manage own wedding cards" ON public.wedding_cards
+  FOR ALL USING (
+    EXISTS (SELECT 1 FROM public.users u WHERE u.id = user_id AND u.auth_uid = auth.uid())
+  )
+  WITH CHECK (
+    EXISTS (SELECT 1 FROM public.users u WHERE u.id = user_id AND u.auth_uid = auth.uid())
+  );
+
 CREATE POLICY "Wedding members read guests" ON public.guests
   FOR SELECT USING (public.is_wedding_member(wedding_id));
+
+CREATE POLICY "Wedding admins delete guests" ON public.guests
+  FOR DELETE USING (public.is_wedding_member(wedding_id));
 
 CREATE POLICY "Wedding members read gifts" ON public.gifts
   FOR SELECT USING (public.is_wedding_member(wedding_id));

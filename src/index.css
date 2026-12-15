@@ -257,7 +257,15 @@ html[data-theme='royal-gold'] .hover\:text-\[\#667765\]:hover {
 html[data-theme='royal-gold'] input,
 html[data-theme='royal-gold'] textarea,
 html[data-theme='royal-gold'] select {
-  color: #f6f1e6;
+  background-color: #181410 !important;
+  color: #f6f1e6 !important;
+  border-color: #3d3428 !important;
+}
+
+html[data-theme='royal-gold'] input::placeholder,
+html[data-theme='royal-gold'] textarea::placeholder {
+  color: #9c9282 !important;
+  opacity: 1;
 }
 
 /* 2. TRADITIONAL — Heritage deep maroon & temple gold */

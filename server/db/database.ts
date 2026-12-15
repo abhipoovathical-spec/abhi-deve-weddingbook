@@ -353,6 +353,6 @@ function cleanupDemoAndSeedAdmin(): void {
   }
 }
 
-export function generateId(prefix: string): string {
-  return `${prefix}-${crypto.randomUUID()}`;
+export function generateId(_prefix?: string): string {
+  return crypto.randomUUID();
 }

@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
+import { supabase } from '../lib/supabase';
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { BotanicalCorner, BotanicalDivider } from '../components/BotanicalDecor';
@@ -30,14 +31,19 @@ export const LoginPage: React.FC = () => {
     setError('');
     setLoading(true);
     try {
-      const data = await apiFetch<{ user: { role: string }; token?: string; weddings: Wedding[] }>(
-        '/api/auth/login',
-        {
-          method: 'POST',
-          body: JSON.stringify({ identifier, password }),
-        }
-      );
+      const data = await apiFetch<{
+        user: { role: string };
+        token?: string;
+        supabaseSession?: { access_token: string; refresh_token: string } | null;
+        weddings: Wedding[];
+      }>('/api/auth/login', {
+        method: 'POST',
+        body: JSON.stringify({ identifier, password }),
+      });
       if (data.token) setAuthToken(data.token);
+      if (supabase && data.supabaseSession?.access_token && data.supabaseSession?.refresh_token) {
+        await supabase.auth.setSession(data.supabaseSession).catch(() => undefined);
+      }
       await refreshSession();
       if (data.user.role === 'admin') {
         navigate('/admin');

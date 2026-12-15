@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { ArrowRight, BookHeart, Heart, ShieldCheck } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
+import { supabase } from '../lib/supabase';
 import { checkEmailClient, checkPhoneClient } from '../lib/validators';
 import { useAuth } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
@@ -44,11 +45,17 @@ export const RegisterPage: React.FC = () => {
         method: 'POST',
         body: JSON.stringify({ email: form.email, mobile: form.mobile }),
       });
-      const reg = await apiFetch<{ token?: string }>('/api/auth/register', {
+      const reg = await apiFetch<{
+        token?: string;
+        supabaseSession?: { access_token: string; refresh_token: string } | null;
+      }>('/api/auth/register', {
         method: 'POST',
         body: JSON.stringify(form),
       });
       if (reg.token) setAuthToken(reg.token);
+      if (supabase && reg.supabaseSession?.access_token && reg.supabaseSession?.refresh_token) {
+        await supabase.auth.setSession(reg.supabaseSession).catch(() => undefined);
+      }
       await refreshSession();
       navigate('/setup');
     } catch (err) {

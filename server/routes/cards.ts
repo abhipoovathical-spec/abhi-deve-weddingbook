@@ -2,6 +2,8 @@ import { Router } from 'express';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
+import { isSupabaseConfigured } from '../config/env.js';
+import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth } from '../middleware/auth.js';
 import {
   validatePhoneAuthenticity,
@@ -55,10 +57,14 @@ function buildCardSlug(groom: string, bride: string): string {
 
 function serializeCard(row: Record<string, unknown>) {
   let schedule: Array<{ title: string; time: string; description?: string }> = [];
-  try {
-    schedule = JSON.parse(String(row.schedule_json || '[]'));
-  } catch {
-    schedule = [];
+  if (Array.isArray(row.schedule_json)) {
+    schedule = row.schedule_json as Array<{ title: string; time: string; description?: string }>;
+  } else {
+    try {
+      schedule = JSON.parse(String(row.schedule_json || '[]'));
+    } catch {
+      schedule = [];
+    }
   }
   return {
     ...row,
@@ -66,12 +72,53 @@ function serializeCard(row: Record<string, unknown>) {
   };
 }
 
+function hydrateCardRow(sbCard: Record<string, unknown>) {
+  const scheduleStr = Array.isArray(sbCard.schedule_json)
+    ? JSON.stringify(sbCard.schedule_json)
+    : String(sbCard.schedule_json || '[]');
+  db.prepare(`
+    INSERT OR IGNORE INTO wedding_cards (
+      id, wedding_id, user_id, slug, groom_name, bride_name,
+      marriage_date, wedding_time, venue_name, venue_address, maps_url,
+      schedule_json, invitation_message, rsvp_phone, theme
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    sbCard.id,
+    sbCard.wedding_id || null,
+    sbCard.user_id,
+    sbCard.slug,
+    sbCard.groom_name,
+    sbCard.bride_name,
+    sbCard.marriage_date,
+    sbCard.wedding_time,
+    sbCard.venue_name,
+    sbCard.venue_address,
+    sbCard.maps_url || null,
+    scheduleStr,
+    sbCard.invitation_message,
+    sbCard.rsvp_phone || null,
+    sbCard.theme || 'royal_gold'
+  );
+}
+
 // Public route: anyone with /invite/:slug can view permanently (even after the wedding date) without logging in
-router.get('/public/:slug', (req, res) => {
+router.get('/public/:slug', async (req, res) => {
   const slug = String(req.params.slug || '').trim();
-  const card = db
+  let card = db
     .prepare('SELECT * FROM wedding_cards WHERE slug = ?')
     .get(slug) as Record<string, unknown> | undefined;
+
+  if (!card && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbCard } = await supabaseAdmin
+      .from('wedding_cards')
+      .select('*')
+      .eq('slug', slug)
+      .maybeSingle();
+    if (sbCard) {
+      hydrateCardRow(sbCard as Record<string, unknown>);
+      card = sbCard as Record<string, unknown>;
+    }
+  }
 
   if (!card) {
     res.status(404).json({ error: 'Wedding invitation card not found.' });
@@ -82,8 +129,25 @@ router.get('/public/:slug', (req, res) => {
 });
 
 // Protected routes: list cards created by current user (or all for admin)
-router.get('/', requireAuth, (req: AuthedRequest, res) => {
+router.get('/', requireAuth, async (req: AuthedRequest, res) => {
   const user = req.user!;
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const query =
+      user.role === 'admin'
+        ? supabaseAdmin.from('wedding_cards').select('*').order('created_at', { ascending: false })
+        : supabaseAdmin
+            .from('wedding_cards')
+            .select('*')
+            .eq('user_id', user.id)
+            .order('created_at', { ascending: false });
+    const { data: sbCards } = await query;
+    if (sbCards?.length) {
+      for (const c of sbCards) {
+        hydrateCardRow(c as Record<string, unknown>);
+      }
+    }
+  }
+
   const rows =
     user.role === 'admin'
       ? (db.prepare('SELECT * FROM wedding_cards ORDER BY created_at DESC').all() as Array<
@@ -150,6 +214,32 @@ router.post('/', requireAuth, (req: AuthedRequest, res) => {
     string,
     unknown
   >;
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    supabaseAdmin
+      .from('wedding_cards')
+      .upsert({
+        id,
+        wedding_id: data.weddingId || null,
+        user_id: req.user!.id,
+        slug,
+        groom_name: data.groomName,
+        bride_name: data.brideName,
+        marriage_date: data.marriageDate,
+        wedding_time: data.weddingTime,
+        venue_name: data.venueName,
+        venue_address: data.venueAddress,
+        maps_url: data.mapsUrl || null,
+        schedule_json: data.schedule,
+        invitation_message: data.invitationMessage,
+        rsvp_phone: data.rsvpPhone || null,
+        theme: data.theme,
+      })
+      .then(({ error }) => {
+        if (error) console.warn('Supabase card sync warning:', error.message);
+      });
+  }
+
   res.status(201).json({
     card: serializeCard(created),
     sharePath: `/invite/${slug}`,
@@ -218,6 +308,30 @@ router.put('/:cardId', requireAuth, (req: AuthedRequest, res) => {
     string,
     unknown
   >;
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    supabaseAdmin
+      .from('wedding_cards')
+      .update({
+        groom_name: data.groomName,
+        bride_name: data.brideName,
+        marriage_date: data.marriageDate,
+        wedding_time: data.weddingTime,
+        venue_name: data.venueName,
+        venue_address: data.venueAddress,
+        maps_url: data.mapsUrl || null,
+        schedule_json: data.schedule,
+        invitation_message: data.invitationMessage,
+        rsvp_phone: data.rsvpPhone || null,
+        theme: data.theme,
+        updated_at: new Date().toISOString(),
+      })
+      .eq('id', cardId)
+      .then(({ error }) => {
+        if (error) console.warn('Supabase card update warning:', error.message);
+      });
+  }
+
   res.json({ card: serializeCard(updated) });
 });
 
@@ -237,6 +351,15 @@ router.delete('/:cardId', requireAuth, (req: AuthedRequest, res) => {
   }
 
   db.prepare('DELETE FROM wedding_cards WHERE id = ?').run(cardId);
+  if (isSupabaseConfigured && supabaseAdmin) {
+    supabaseAdmin
+      .from('wedding_cards')
+      .delete()
+      .eq('id', cardId)
+      .then(({ error }) => {
+        if (error) console.warn('Supabase card delete warning:', error.message);
+      });
+  }
   res.json({ ok: true });
 });
 

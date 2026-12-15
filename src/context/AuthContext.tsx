@@ -1,5 +1,6 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
-import { apiFetch, setAuthToken } from '../lib/api';
+import { apiFetch, getAuthToken, setAuthToken } from '../lib/api';
+import { supabase } from '../lib/supabase';
 import { Language } from '../i18n/translations';
 
 export interface User {
@@ -65,6 +66,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   const refreshSession = useCallback(async () => {
     try {
+      if (supabase) {
+        const { data: sbData } = await supabase.auth.getSession();
+        if (sbData.session?.access_token && !getAuthToken()) {
+          setAuthToken(sbData.session.access_token);
+        }
+      }
       const data = await apiFetch<{ user: User; weddings: Wedding[] }>('/api/auth/me');
       setUser(data.user);
       setWeddings(data.weddings || []);
@@ -85,9 +92,35 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   useEffect(() => {
     refreshSession();
+
+    if (!supabase) return;
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === 'SIGNED_OUT') {
+        setAuthToken(null);
+        setUser(null);
+        setWeddings([]);
+        setActiveWeddingId('');
+        return;
+      }
+      if ((event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED') && session?.access_token) {
+        if (!getAuthToken()) {
+          setAuthToken(session.access_token);
+        }
+        refreshSession();
+      }
+    });
+
+    return () => {
+      subscription.unsubscribe();
+    };
   }, [refreshSession]);
 
   const logout = async () => {
+    if (supabase) {
+      await supabase.auth.signOut().catch(() => undefined);
+    }
     await apiFetch('/api/auth/logout', { method: 'POST' }).catch(() => undefined);
     setAuthToken(null);
     setUser(null);

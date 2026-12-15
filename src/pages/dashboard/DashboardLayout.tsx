@@ -60,7 +60,7 @@ export const DashboardLayout: React.FC = () => {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/');
+    navigate('/login');
   };
 
   const sidebarContent = (
@@ -160,8 +160,8 @@ export const DashboardLayout: React.FC = () => {
 
       {/* Mobile Drawer */}
       {sidebarOpen && (
-        <div className="fixed inset-0 z-50 flex lg:hidden">
-          <div className="w-72">{sidebarContent}</div>
+        <div className="fixed inset-0 z-50 flex h-[100dvh] lg:hidden">
+          <div className="h-full w-72">{sidebarContent}</div>
           <div
             className="flex-1 bg-[#34372F]/45 backdrop-blur-sm"
             onClick={() => setSidebarOpen(false)}
@@ -212,6 +212,15 @@ export const DashboardLayout: React.FC = () => {
               <span className="hidden min-[380px]:inline">Export Gift Book</span>
               <span className="min-[380px]:hidden">Export</span>
             </Link>
+            <button
+              type="button"
+              onClick={handleLogout}
+              aria-label="Logout"
+              className="inline-flex items-center gap-1.5 rounded-full border border-[#E4DFD2] bg-white px-3 py-2 text-xs font-semibold text-[#34372F] transition hover:border-[#667765] hover:text-[#667765]"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Logout</span>
+            </button>
           </div>
         </header>
 

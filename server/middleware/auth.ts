@@ -77,13 +77,31 @@ export async function requireAuth(
   }
 
   try {
-    const payload = jwt.verify(token, env.jwtSecret) as { sub: string; email?: string };
+    let payload: { sub: string; email?: string } | null = null;
+    try {
+      payload = jwt.verify(token, env.jwtSecret) as { sub: string; email?: string };
+    } catch {
+      if (isSupabaseConfigured && supabaseAdmin) {
+        const { data: sbAuth } = await supabaseAdmin.auth.getUser(token);
+        if (sbAuth?.user?.email) {
+          payload = { sub: sbAuth.user.id, email: sbAuth.user.email.toLowerCase() };
+        }
+      }
+    }
+
+    if (!payload) {
+      res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
+      return;
+    }
+
     let user = db
       .prepare(
         `SELECT id, email, mobile, role, bride_name, groom_name, full_name, is_active
-         FROM users WHERE id = ?`
+         FROM users WHERE id = ? OR LOWER(email) = ?`
       )
-      .get(payload.sub) as (AuthUser & { is_active: number }) | undefined;
+      .get(payload.sub, (payload.email || '').toLowerCase()) as
+      | (AuthUser & { is_active: number })
+      | undefined;
 
     if (!user && isSupabaseConfigured && supabaseAdmin) {
       const { data: sbUser } = await supabaseAdmin

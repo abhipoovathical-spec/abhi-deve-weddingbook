@@ -4,7 +4,8 @@ import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
-import { env } from '../config/env.js';
+import { env, isSupabaseConfigured } from '../config/env.js';
+import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
 import { uploadWeddingPhotos } from '../middleware/upload.js';
 import { saveUploadedImage } from '../services/storage.js';
@@ -151,6 +152,35 @@ router.post(
     );
 
     const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
+
+    if (isSupabaseConfigured && supabaseAdmin) {
+      supabaseAdmin
+        .from('weddings')
+        .upsert({
+          id: weddingId,
+          wedding_code: weddingCode,
+          slug,
+          owner_user_id: req.user!.id,
+          bride_name: data.brideName,
+          groom_name: data.groomName,
+          wedding_date: data.weddingDate,
+          venue: data.venue,
+          city: data.city,
+          welcome_message: data.welcomeMessage,
+          cover_photo_url: coverPhotoUrl,
+          couple_photo_url: couplePhotoUrl,
+          upi_id: data.upiId || null,
+          upi_payee_name: data.upiPayeeName || `${data.groomName} & ${data.brideName}`,
+          upi_note: data.upiNote || `Wedding Gift for ${data.groomName} & ${data.brideName}`,
+          subscription_tier: data.subscriptionTier,
+          status: 'active',
+          is_demo: false,
+        })
+        .then(({ error }) => {
+          if (error) console.warn('Supabase wedding sync warning:', error.message);
+        });
+    }
+
     res.status(201).json({ wedding, targetUrl });
   }
 );
@@ -223,6 +253,30 @@ router.put(
     );
 
     const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
+
+    if (isSupabaseConfigured && supabaseAdmin) {
+      supabaseAdmin
+        .from('weddings')
+        .update({
+          bride_name: data.brideName,
+          groom_name: data.groomName,
+          wedding_date: data.weddingDate,
+          venue: data.venue,
+          city: data.city,
+          welcome_message: data.welcomeMessage,
+          cover_photo_url: coverPhotoUrl,
+          couple_photo_url: couplePhotoUrl,
+          upi_id: data.upiId || null,
+          upi_payee_name: data.upiPayeeName || null,
+          upi_note: data.upiNote || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq('id', weddingId)
+        .then(({ error }) => {
+          if (error) console.warn('Supabase wedding update warning:', error.message);
+        });
+    }
+
     res.json({ wedding });
   }
 );
