@@ -17,7 +17,7 @@ import {
   Users,
   X,
 } from 'lucide-react';
-import { useAuth } from '../../context/AuthContext';
+import { isAdminRole, useAuth } from '../../context/AuthContext';
 import { BotanicalCorner } from '../../components/BotanicalDecor';
 
 const navItems = [
@@ -40,7 +40,7 @@ export const DashboardLayout: React.FC = () => {
   useEffect(() => {
     if (!loading && !user) {
       navigate('/login');
-    } else if (!loading && user && user.role === 'admin' && weddings.length === 0) {
+    } else if (!loading && user && isAdminRole(user.role) && weddings.length === 0) {
       navigate('/admin');
     } else if (!loading && user && weddings.length === 0) {
       navigate('/setup');

@@ -5,6 +5,11 @@
 
 CREATE EXTENSION IF NOT EXISTS "pgcrypto";
 
+-- Non-exposed schema for internal RLS security-definer helpers
+CREATE SCHEMA IF NOT EXISTS private;
+REVOKE ALL ON SCHEMA private FROM PUBLIC;
+GRANT USAGE ON SCHEMA private TO authenticated;
+
 -- 1. USERS
 CREATE TABLE IF NOT EXISTS public.users (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -15,7 +20,7 @@ CREATE TABLE IF NOT EXISTS public.users (
   email TEXT UNIQUE NOT NULL,
   mobile TEXT UNIQUE NOT NULL,
   password_hash TEXT NOT NULL,
-  role TEXT NOT NULL DEFAULT 'couple' CHECK (role IN ('couple', 'family_admin', 'family_viewer', 'admin')),
+  role TEXT NOT NULL DEFAULT 'couple' CHECK (role IN ('couple', 'family_admin', 'family_viewer', 'sub_admin', 'admin')),
   is_active BOOLEAN NOT NULL DEFAULT TRUE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -85,7 +90,7 @@ CREATE TABLE IF NOT EXISTS public.gifts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 6. PAYMENTS (Server-verified Razorpay UPI transactions)
+-- 6. PAYMENTS (Server-verified Razorpay & Direct UPI transactions)
 CREATE TABLE IF NOT EXISTS public.payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   wedding_id UUID NOT NULL REFERENCES public.weddings(id) ON DELETE CASCADE,
@@ -179,12 +184,40 @@ CREATE TABLE IF NOT EXISTS public.wedding_cards (
   updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- Indexes for performance
+-- 12. REPORTED ISSUES
+CREATE TABLE IF NOT EXISTS public.reported_issues (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  wedding_id UUID REFERENCES public.weddings(id) ON DELETE SET NULL,
+  reporter_email TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  description TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open', 'in_review', 'resolved')),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- Indexes for foreign keys and query performance
 CREATE INDEX IF NOT EXISTS idx_weddings_slug ON public.weddings(slug);
+CREATE INDEX IF NOT EXISTS idx_weddings_owner ON public.weddings(owner_user_id);
+CREATE INDEX IF NOT EXISTS idx_wedding_members_wedding ON public.wedding_members(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_wedding_members_user ON public.wedding_members(user_id);
+CREATE INDEX IF NOT EXISTS idx_wedding_members_invited_by ON public.wedding_members(invited_by);
 CREATE INDEX IF NOT EXISTS idx_guests_wedding ON public.guests(wedding_id);
 CREATE INDEX IF NOT EXISTS idx_gifts_wedding ON public.gifts(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_gifts_guest ON public.gifts(guest_id);
 CREATE INDEX IF NOT EXISTS idx_payments_wedding_status ON public.payments(wedding_id, status);
+CREATE INDEX IF NOT EXISTS idx_payments_guest ON public.payments(guest_id);
+CREATE INDEX IF NOT EXISTS idx_payments_gift ON public.payments(gift_id);
 CREATE INDEX IF NOT EXISTS idx_gift_photos_wedding ON public.gift_photos(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_gift_photos_gift ON public.gift_photos(gift_id);
+CREATE INDEX IF NOT EXISTS idx_gift_photos_guest ON public.gift_photos(guest_id);
+CREATE INDEX IF NOT EXISTS idx_qr_codes_wedding ON public.qr_codes(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_subscriptions_wedding ON public.subscriptions(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_wedding ON public.notifications(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_notifications_user ON public.notifications(user_id);
+CREATE INDEX IF NOT EXISTS idx_wedding_cards_slug ON public.wedding_cards(slug);
+CREATE INDEX IF NOT EXISTS idx_wedding_cards_user ON public.wedding_cards(user_id);
+CREATE INDEX IF NOT EXISTS idx_wedding_cards_wedding ON public.wedding_cards(wedding_id);
+CREATE INDEX IF NOT EXISTS idx_reported_issues_wedding ON public.reported_issues(wedding_id);
 
 -- =============================================================================
 -- ROW LEVEL SECURITY (RLS)
@@ -200,77 +233,228 @@ ALTER TABLE public.qr_codes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.subscriptions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.notifications ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.wedding_cards ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.reported_issues ENABLE ROW LEVEL SECURITY;
 
 -- Helper: Check if current authenticated user is an active member of a wedding
-CREATE OR REPLACE FUNCTION public.is_wedding_member(target_wedding_id UUID)
-RETURNS BOOLEAN AS $$
-  SELECT EXISTS (
-    SELECT 1 FROM public.weddings w
-    JOIN public.users u ON u.id = w.owner_user_id
-    WHERE w.id = target_wedding_id AND u.auth_uid = auth.uid()
-  ) OR EXISTS (
-    SELECT 1 FROM public.wedding_members wm
-    JOIN public.users u ON u.id = wm.user_id
-    WHERE wm.wedding_id = target_wedding_id
-      AND u.auth_uid = auth.uid()
-      AND wm.status = 'active'
+CREATE OR REPLACE FUNCTION private.is_wedding_member(target_wedding_id UUID)
+RETURNS BOOLEAN
+LANGUAGE SQL
+SECURITY DEFINER
+STABLE
+SET search_path = ''
+AS $$
+  SELECT (SELECT auth.uid()) IS NOT NULL AND (
+    EXISTS (
+      SELECT 1 FROM public.weddings w
+      JOIN public.users u ON u.id = w.owner_user_id
+      WHERE w.id = target_wedding_id AND u.auth_uid = (SELECT auth.uid())
+    ) OR EXISTS (
+      SELECT 1 FROM public.wedding_members wm
+      JOIN public.users u ON u.id = wm.user_id
+      WHERE wm.wedding_id = target_wedding_id
+        AND u.auth_uid = (SELECT auth.uid())
+        AND wm.status = 'active'
+    )
   );
-$$ LANGUAGE SQL SECURITY DEFINER STABLE;
+$$;
+
+REVOKE ALL ON FUNCTION private.is_wedding_member(UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION private.is_wedding_member(UUID) TO authenticated;
+
+-- Explicit schema & table privileges for Supabase API roles (RLS still enforces row-level access)
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
+GRANT ALL PRIVILEGES ON ALL ROUTINES IN SCHEMA public TO service_role;
+
+GRANT SELECT (id, auth_uid, bride_name, groom_name, full_name, email, mobile, role, is_active, created_at, updated_at) ON public.users TO authenticated;
+GRANT UPDATE (bride_name, groom_name, full_name, mobile, updated_at) ON public.users TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.weddings TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.wedding_members TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON public.wedding_cards TO authenticated;
+GRANT SELECT, DELETE ON public.guests TO authenticated;
+GRANT SELECT ON public.gifts TO authenticated;
+GRANT SELECT ON public.payments TO authenticated;
+GRANT SELECT ON public.gift_photos TO authenticated;
+GRANT SELECT ON public.qr_codes TO authenticated;
+GRANT SELECT ON public.subscriptions TO authenticated;
+GRANT SELECT, UPDATE ON public.notifications TO authenticated;
+GRANT SELECT ON public.reported_issues TO authenticated;
 
 -- Couples & authorized family members can read/manage ONLY their own wedding records.
 -- Notice: Platform admins do NOT have blanket SELECT policies on guests/gifts/payments/gift_photos!
+DROP POLICY IF EXISTS "Users read own profile" ON public.users;
 CREATE POLICY "Users read own profile" ON public.users
-  FOR SELECT USING (auth_uid = auth.uid());
+  FOR SELECT TO authenticated
+  USING ((SELECT auth.uid()) IS NOT NULL AND auth_uid = (SELECT auth.uid()));
 
+DROP POLICY IF EXISTS "Users update own profile" ON public.users;
 CREATE POLICY "Users update own profile" ON public.users
-  FOR UPDATE USING (auth_uid = auth.uid());
+  FOR UPDATE TO authenticated
+  USING ((SELECT auth.uid()) IS NOT NULL AND auth_uid = (SELECT auth.uid()))
+  WITH CHECK ((SELECT auth.uid()) IS NOT NULL AND auth_uid = (SELECT auth.uid()));
 
+DROP POLICY IF EXISTS "Wedding members read wedding" ON public.weddings;
 CREATE POLICY "Wedding members read wedding" ON public.weddings
-  FOR SELECT USING (public.is_wedding_member(id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(id));
 
+DROP POLICY IF EXISTS "Users create own wedding" ON public.weddings;
 CREATE POLICY "Users create own wedding" ON public.weddings
-  FOR INSERT WITH CHECK (
-    EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = owner_user_id AND u.auth_uid = (SELECT auth.uid())
+    )
   );
 
+DROP POLICY IF EXISTS "Wedding owners update wedding" ON public.weddings;
 CREATE POLICY "Wedding owners update wedding" ON public.weddings
-  FOR UPDATE USING (
-    EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
-  );
-
-CREATE POLICY "Wedding owners delete wedding" ON public.weddings
-  FOR DELETE USING (
-    EXISTS (SELECT 1 FROM public.users u WHERE u.id = owner_user_id AND u.auth_uid = auth.uid())
-  );
-
-CREATE POLICY "Users manage own wedding cards" ON public.wedding_cards
-  FOR ALL USING (
-    EXISTS (SELECT 1 FROM public.users u WHERE u.id = user_id AND u.auth_uid = auth.uid())
+  FOR UPDATE TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = owner_user_id AND u.auth_uid = (SELECT auth.uid())
+    )
   )
   WITH CHECK (
-    EXISTS (SELECT 1 FROM public.users u WHERE u.id = user_id AND u.auth_uid = auth.uid())
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = owner_user_id AND u.auth_uid = (SELECT auth.uid())
+    )
   );
 
+DROP POLICY IF EXISTS "Wedding owners delete wedding" ON public.weddings;
+CREATE POLICY "Wedding owners delete wedding" ON public.weddings
+  FOR DELETE TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = owner_user_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Wedding members read members" ON public.wedding_members;
+CREATE POLICY "Wedding members read members" ON public.wedding_members
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
+
+DROP POLICY IF EXISTS "Wedding owners manage members" ON public.wedding_members;
+DROP POLICY IF EXISTS "Wedding owners insert members" ON public.wedding_members;
+CREATE POLICY "Wedding owners insert members" ON public.wedding_members
+  FOR INSERT TO authenticated
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.weddings w
+      JOIN public.users u ON u.id = w.owner_user_id
+      WHERE w.id = wedding_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Wedding owners update members" ON public.wedding_members;
+CREATE POLICY "Wedding owners update members" ON public.wedding_members
+  FOR UPDATE TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.weddings w
+      JOIN public.users u ON u.id = w.owner_user_id
+      WHERE w.id = wedding_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.weddings w
+      JOIN public.users u ON u.id = w.owner_user_id
+      WHERE w.id = wedding_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Wedding owners delete members" ON public.wedding_members;
+CREATE POLICY "Wedding owners delete members" ON public.wedding_members
+  FOR DELETE TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.weddings w
+      JOIN public.users u ON u.id = w.owner_user_id
+      WHERE w.id = wedding_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Users manage own wedding cards" ON public.wedding_cards;
+CREATE POLICY "Users manage own wedding cards" ON public.wedding_cards
+  FOR ALL TO authenticated
+  USING (
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = user_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  )
+  WITH CHECK (
+    EXISTS (
+      SELECT 1 FROM public.users u
+      WHERE u.id = user_id AND u.auth_uid = (SELECT auth.uid())
+    )
+  );
+
+DROP POLICY IF EXISTS "Wedding members read guests" ON public.guests;
 CREATE POLICY "Wedding members read guests" ON public.guests
-  FOR SELECT USING (public.is_wedding_member(wedding_id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding admins delete guests" ON public.guests;
 CREATE POLICY "Wedding admins delete guests" ON public.guests
-  FOR DELETE USING (public.is_wedding_member(wedding_id));
+  FOR DELETE TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding members read gifts" ON public.gifts;
 CREATE POLICY "Wedding members read gifts" ON public.gifts
-  FOR SELECT USING (public.is_wedding_member(wedding_id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding members read payments" ON public.payments;
 CREATE POLICY "Wedding members read payments" ON public.payments
-  FOR SELECT USING (public.is_wedding_member(wedding_id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding members read gift_photos" ON public.gift_photos;
 CREATE POLICY "Wedding members read gift_photos" ON public.gift_photos
-  FOR SELECT USING (public.is_wedding_member(wedding_id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding members read qr_codes" ON public.qr_codes;
 CREATE POLICY "Wedding members read qr_codes" ON public.qr_codes
-  FOR SELECT USING (public.is_wedding_member(wedding_id));
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
 
+DROP POLICY IF EXISTS "Wedding members read subscriptions" ON public.subscriptions;
+CREATE POLICY "Wedding members read subscriptions" ON public.subscriptions
+  FOR SELECT TO authenticated
+  USING (private.is_wedding_member(wedding_id));
+
+DROP POLICY IF EXISTS "Wedding members read notifications" ON public.notifications;
 CREATE POLICY "Wedding members read notifications" ON public.notifications
-  FOR SELECT USING (
-    user_id IN (SELECT id FROM public.users WHERE auth_uid = auth.uid())
-    OR (wedding_id IS NOT NULL AND public.is_wedding_member(wedding_id))
+  FOR SELECT TO authenticated
+  USING (
+    user_id IN (SELECT id FROM public.users WHERE auth_uid = (SELECT auth.uid()))
+    OR (wedding_id IS NOT NULL AND private.is_wedding_member(wedding_id))
+  );
+
+DROP POLICY IF EXISTS "Wedding members update notifications" ON public.notifications;
+CREATE POLICY "Wedding members update notifications" ON public.notifications
+  FOR UPDATE TO authenticated
+  USING (
+    user_id IN (SELECT id FROM public.users WHERE auth_uid = (SELECT auth.uid()))
+    OR (wedding_id IS NOT NULL AND private.is_wedding_member(wedding_id))
+  )
+  WITH CHECK (
+    user_id IN (SELECT id FROM public.users WHERE auth_uid = (SELECT auth.uid()))
+    OR (wedding_id IS NOT NULL AND private.is_wedding_member(wedding_id))
+  );
+
+DROP POLICY IF EXISTS "Users read own reported issues" ON public.reported_issues;
+CREATE POLICY "Users read own reported issues" ON public.reported_issues
+  FOR SELECT TO authenticated
+  USING (
+    lower(reporter_email) = lower(coalesce((SELECT auth.jwt()) ->> 'email', ''))
   );

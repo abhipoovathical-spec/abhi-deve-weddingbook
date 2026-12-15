@@ -3,11 +3,17 @@ import { db } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
+import {
+  hydrateWeddingDetails,
+  invalidateWeddingHydration,
+  syncUpdate,
+} from '../services/supabaseSync.js';
 
 const router = Router();
 
-router.get('/:weddingId/overview', requireAuth, requireWeddingAccess('viewer'), (req: AuthedRequest, res) => {
+router.get('/:weddingId/overview', requireAuth, requireWeddingAccess('viewer'), async (req: AuthedRequest, res) => {
   const weddingId = String(req.params.weddingId);
+  await hydrateWeddingDetails(weddingId);
   const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
 
   const stats = db
@@ -65,8 +71,9 @@ router.get('/:weddingId/overview', requireAuth, requireWeddingAccess('viewer'), 
   });
 });
 
-router.get('/:weddingId/guests', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
+router.get('/:weddingId/guests', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
   const weddingId = String(req.params.weddingId);
+  await hydrateWeddingDetails(weddingId);
   const search = String(req.query.search || '').trim().toLowerCase();
   const giftType = String(req.query.giftType || 'all');
   const dateFilter = String(req.query.date || '').trim();
@@ -123,8 +130,9 @@ router.get('/:weddingId/guests', requireAuth, requireWeddingAccess('viewer'), (r
   res.json({ guests: filtered });
 });
 
-router.get('/:weddingId/monetary', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
+router.get('/:weddingId/monetary', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
   const weddingId = String(req.params.weddingId);
+  await hydrateWeddingDetails(weddingId);
   const contributions = db
     .prepare(
       `SELECT p.id, p.amount, p.currency, p.razorpay_order_id, p.razorpay_payment_id,
@@ -148,8 +156,9 @@ router.get('/:weddingId/monetary', requireAuth, requireWeddingAccess('viewer'), 
   });
 });
 
-router.get('/:weddingId/physical', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
+router.get('/:weddingId/physical', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
   const weddingId = String(req.params.weddingId);
+  await hydrateWeddingDetails(weddingId);
   const gifts = db
     .prepare(
       `SELECT gf.id, gf.gift_name, gf.gift_description, gf.estimated_value, gf.status,
@@ -181,8 +190,9 @@ router.get('/:weddingId/physical', requireAuth, requireWeddingAccess('viewer'), 
   });
 });
 
-router.get('/:weddingId/photos', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
+router.get('/:weddingId/photos', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
   const weddingId = String(req.params.weddingId);
+  await hydrateWeddingDetails(weddingId);
   const guestFilter = String(req.query.guestId || 'all');
 
   const photos = db
@@ -242,14 +252,18 @@ router.patch(
         .update({ status: nextStatus, verified_at: verifiedAt })
         .eq('id', paymentId);
       await supabaseAdmin.from('gifts').update({ status: nextStatus }).eq('id', existing.gift_id);
+      invalidateWeddingHydration(weddingId);
     }
 
     res.json({ ok: true, status: nextStatus });
   }
 );
 
-router.post('/:weddingId/notifications/read', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
-  db.prepare('UPDATE notifications SET is_read = 1 WHERE wedding_id = ?').run(String(req.params.weddingId));
+router.post('/:weddingId/notifications/read', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const weddingId = String(req.params.weddingId);
+  db.prepare('UPDATE notifications SET is_read = 1 WHERE wedding_id = ?').run(weddingId);
+  await syncUpdate('notifications', { is_read: true }, { wedding_id: weddingId });
+  invalidateWeddingHydration(weddingId);
   res.json({ ok: true });
 });
 

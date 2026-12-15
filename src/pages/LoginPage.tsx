@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { supabase } from '../lib/supabase';
-import { useAuth, Wedding } from '../context/AuthContext';
+import { isAdminRole, useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { BotanicalCorner, BotanicalDivider } from '../components/BotanicalDecor';
 
@@ -13,7 +13,7 @@ export const LoginPage: React.FC = () => {
 
   useEffect(() => {
     if (authLoading || !user) return;
-    if (user.role === 'admin') {
+    if (isAdminRole(user.role)) {
       navigate('/admin', { replace: true });
     } else if (!weddings || weddings.length === 0) {
       navigate('/setup', { replace: true });
@@ -45,7 +45,7 @@ export const LoginPage: React.FC = () => {
         await supabase.auth.setSession(data.supabaseSession).catch(() => undefined);
       }
       await refreshSession();
-      if (data.user.role === 'admin') {
+      if (isAdminRole(data.user.role)) {
         navigate('/admin');
       } else if (!data.weddings || data.weddings.length === 0) {
         navigate('/setup');

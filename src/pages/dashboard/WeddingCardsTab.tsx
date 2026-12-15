@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { apiFetch } from '../../lib/api';
 import { checkPhoneClient, checkPlaceClient } from '../../lib/validators';
-import { useAuth } from '../../context/AuthContext';
+import { isAdminRole, useAuth } from '../../context/AuthContext';
 import { Navbar } from '../../components/Navbar';
 
 export interface ScheduleItem {
@@ -219,10 +219,10 @@ export const WeddingCardsTab: React.FC<{ standalone?: boolean }> = ({ standalone
         </div>
         {standalone && (
           <Link
-            to={user?.role === 'admin' ? '/admin' : '/dashboard'}
+            to={isAdminRole(user?.role) ? '/admin' : '/dashboard'}
             className="rounded-full border border-[#E4DFD2] bg-white px-4 py-2 text-xs font-semibold text-[#34372F] hover:border-[#899889]"
           >
-            Back to {user?.role === 'admin' ? 'Admin Console' : 'Dashboard'}
+            Back to {isAdminRole(user?.role) ? 'Admin Console' : 'Dashboard'}
           </Link>
         )}
       </div>

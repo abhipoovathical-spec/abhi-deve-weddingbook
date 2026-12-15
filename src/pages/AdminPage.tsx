@@ -9,9 +9,11 @@ import {
   Lock,
   ShieldCheck,
   Sparkles,
+  Trash2,
+  UserPlus,
   Users,
 } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { isAdminRole, useAuth } from '../context/AuthContext';
 import { apiFetch } from '../lib/api';
 import { Navbar } from '../components/Navbar';
 
@@ -58,13 +60,33 @@ interface ReportedIssue {
   created_at: string;
 }
 
+interface AdminAccountRow {
+  id: string;
+  full_name: string;
+  email: string;
+  mobile: string;
+  role: 'admin' | 'sub_admin';
+  is_active: number | boolean;
+  created_at: string;
+}
+
 export const AdminPage: React.FC = () => {
   const { user, loading: authLoading } = useAuth();
   const navigate = useNavigate();
 
+  const isSuperAdmin = user?.role === 'admin';
+
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [weddings, setWeddings] = useState<AdminWeddingRow[]>([]);
   const [issues, setIssues] = useState<ReportedIssue[]>([]);
+  const [adminAccounts, setAdminAccounts] = useState<AdminAccountRow[]>([]);
+  const [subName, setSubName] = useState('');
+  const [subEmail, setSubEmail] = useState('');
+  const [subMobile, setSubMobile] = useState('');
+  const [subPassword, setSubPassword] = useState('');
+  const [subError, setSubError] = useState('');
+  const [subMsg, setSubMsg] = useState('');
+  const [subSaving, setSubSaving] = useState(false);
   const [loading, setLoading] = useState(true);
 
   const loadAll = async () => {
@@ -78,17 +100,21 @@ export const AdminPage: React.FC = () => {
       setOverview(ov);
       setWeddings(wd.weddings);
       setIssues(iss.issues);
+      if (user?.role === 'admin') {
+        const subs = await apiFetch<{ admins: AdminAccountRow[] }>('/api/admin/sub-admins');
+        setAdminAccounts(subs.admins || []);
+      }
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    if (!authLoading && (!user || user.role !== 'admin')) {
+    if (!authLoading && (!user || !isAdminRole(user.role))) {
       navigate('/login');
       return;
     }
-    if (user?.role === 'admin') loadAll();
+    if (isAdminRole(user?.role)) loadAll();
   }, [user, authLoading, navigate]);
 
   const updateWeddingStatus = async (weddingId: string, status: AdminWeddingRow['status']) => {
@@ -119,6 +145,49 @@ export const AdminPage: React.FC = () => {
     loadAll();
   };
 
+  const handleAddSubAdmin = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSubError('');
+    setSubMsg('');
+    setSubSaving(true);
+    try {
+      await apiFetch('/api/admin/sub-admins', {
+        method: 'POST',
+        body: JSON.stringify({
+          fullName: subName,
+          email: subEmail,
+          mobile: subMobile,
+          password: subPassword,
+        }),
+      });
+      setSubName('');
+      setSubEmail('');
+      setSubMobile('');
+      setSubPassword('');
+      setSubMsg('Sub-Admin added successfully.');
+      await loadAll();
+    } catch (err) {
+      setSubError(err instanceof Error ? err.message : 'Failed to create Sub-Admin');
+    } finally {
+      setSubSaving(false);
+    }
+  };
+
+  const toggleSubAdminStatus = async (adminId: string, currentlyActive: boolean) => {
+    await apiFetch(`/api/admin/sub-admins/${adminId}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isActive: !currentlyActive }),
+    });
+    loadAll();
+  };
+
+  const deleteSubAdmin = async (adminId: string) => {
+    await apiFetch(`/api/admin/sub-admins/${adminId}`, {
+      method: 'DELETE',
+    });
+    loadAll();
+  };
+
   if (loading || !overview) {
     return (
       <div className="botanical-ivory-bg min-h-screen">
@@ -136,7 +205,7 @@ export const AdminPage: React.FC = () => {
           <div>
             <span className="inline-flex items-center gap-1.5 rounded-full bg-[#667765] px-3.5 py-1 text-xs font-semibold text-white">
               <ShieldCheck className="h-3.5 w-3.5 text-[#C5AD82]" />
-              Platform Administrator Console
+              {isSuperAdmin ? 'Super Admin (Main Role)' : 'Sub-Admin Operations Console'}
             </span>
             <h1 className="font-cormorant mt-2 text-4xl font-semibold text-[#34372F]">
               Wedding Book Operations
@@ -160,7 +229,9 @@ export const AdminPage: React.FC = () => {
             <div className="flex items-center gap-2 rounded-2xl border border-[#E4DFD2] bg-white px-4 py-2.5 text-xs text-[#77776F]">
               <Lock className="h-4 w-4 text-[#667765]" />
               <span>
-                Owner Access Active: Full site updates, wedding management &amp; card creation enabled.
+                {isSuperAdmin
+                  ? 'Super Admin Active: Main role access with Sub-Admin management & full site control.'
+                  : 'Sub-Admin Active: Platform operations & wedding support enabled.'}
               </span>
             </div>
           </div>
@@ -363,6 +434,147 @@ export const AdminPage: React.FC = () => {
             </table>
           </div>
         </div>
+
+        {/* Sub-Admin Management (Super Admin Only) */}
+        {isSuperAdmin && (
+          <div className="mt-8 overflow-hidden rounded-3xl border border-[#E4DFD2] bg-white shadow-sm">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#E4DFD2] px-6 py-4">
+              <div>
+                <h2 className="font-display flex items-center gap-2 text-xl font-bold text-[#34372F]">
+                  <UserPlus className="h-5 w-5 text-[#667765]" />
+                  Sub-Admin Management
+                </h2>
+                <p className="text-xs text-[#77776F]">
+                  Only the Super Admin holds the main role and can add, suspend, or remove Sub-Admins.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid gap-6 p-6 lg:grid-cols-12">
+              <form onSubmit={handleAddSubAdmin} className="space-y-3 lg:col-span-5">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#667765]">
+                  Add New Sub-Admin
+                </p>
+                {subError && (
+                  <p className="rounded-xl border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                    {subError}
+                  </p>
+                )}
+                {subMsg && (
+                  <p className="rounded-xl border border-[#899889]/40 bg-[#EEF1EC] px-3 py-2 text-xs text-[#34372F]">
+                    {subMsg}
+                  </p>
+                )}
+                <input
+                  type="text"
+                  required
+                  value={subName}
+                  onChange={(e) => setSubName(e.target.value)}
+                  placeholder="Sub-Admin Full Name"
+                  className="w-full rounded-xl border border-[#E4DFD2] bg-[#FAF7F0] px-3.5 py-2.5 text-sm text-[#34372F] outline-none focus:border-[#667765]"
+                />
+                <input
+                  type="email"
+                  required
+                  value={subEmail}
+                  onChange={(e) => setSubEmail(e.target.value)}
+                  placeholder="Sub-Admin Email (e.g. name@gmail.com)"
+                  className="w-full rounded-xl border border-[#E4DFD2] bg-[#FAF7F0] px-3.5 py-2.5 text-sm text-[#34372F] outline-none focus:border-[#667765]"
+                />
+                <input
+                  type="tel"
+                  required
+                  value={subMobile}
+                  onChange={(e) => setSubMobile(e.target.value)}
+                  placeholder="10-digit Mobile Number"
+                  className="w-full rounded-xl border border-[#E4DFD2] bg-[#FAF7F0] px-3.5 py-2.5 text-sm text-[#34372F] outline-none focus:border-[#667765]"
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={8}
+                  value={subPassword}
+                  onChange={(e) => setSubPassword(e.target.value)}
+                  placeholder="Password (min 8 characters)"
+                  className="w-full rounded-xl border border-[#E4DFD2] bg-[#FAF7F0] px-3.5 py-2.5 text-sm text-[#34372F] outline-none focus:border-[#667765]"
+                />
+                <button
+                  type="submit"
+                  disabled={subSaving}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-[#667765] px-4 py-2.5 text-xs font-semibold uppercase tracking-wider text-white transition hover:bg-[#777B55] disabled:opacity-60"
+                >
+                  <UserPlus className="h-4 w-4" />
+                  {subSaving ? 'Creating Sub-Admin...' : 'Add Sub-Admin'}
+                </button>
+              </form>
+
+              <div className="space-y-3 lg:col-span-7">
+                <p className="text-xs font-bold uppercase tracking-wider text-[#667765]">
+                  Admin Roster ({adminAccounts.length})
+                </p>
+                <div className="divide-y divide-[#E4DFD2]/70 rounded-2xl border border-[#E4DFD2]">
+                  {adminAccounts.map((adm) => {
+                    const active = adm.is_active === true || adm.is_active === 1;
+                    const isMain = adm.role === 'admin';
+                    return (
+                      <div
+                        key={adm.id}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-3"
+                      >
+                        <div>
+                          <div className="flex items-center gap-2">
+                            <p className="text-sm font-bold text-[#34372F]">{adm.full_name}</p>
+                            <span
+                              className={`rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
+                                isMain
+                                  ? 'bg-[#667765] text-white'
+                                  : 'bg-[#F1EEE5] text-[#34372F]'
+                              }`}
+                            >
+                              {isMain ? 'Super Admin' : 'Sub-Admin'}
+                            </span>
+                            {!active && (
+                              <span className="rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-semibold text-red-700">
+                                Suspended
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-[#77776F]">
+                            {adm.email} • {adm.mobile}
+                          </p>
+                        </div>
+
+                        {isMain ? (
+                          <span className="text-xs font-semibold text-[#667765]">
+                            Protected Main Role
+                          </span>
+                        ) : (
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => toggleSubAdminStatus(adm.id, active)}
+                              className="rounded-lg border border-[#E4DFD2] bg-[#FAF7F0] px-3 py-1.5 text-xs font-semibold text-[#34372F] hover:border-[#899889]"
+                            >
+                              {active ? 'Suspend' : 'Activate'}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => deleteSubAdmin(adm.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-100"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              Remove
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Reported Issues */}
         <div className="mt-8 overflow-hidden rounded-3xl border border-[#E4DFD2] bg-white shadow-sm">

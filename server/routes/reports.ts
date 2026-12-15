@@ -3,10 +3,12 @@ import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import { db } from '../db/database.js';
 import { requireAuth, requireWeddingAccess } from '../middleware/auth.js';
+import { hydrateWeddingDetails } from '../services/supabaseSync.js';
 
 const router = Router();
 
-function getWeddingInfo(weddingId: string) {
+async function getWeddingInfo(weddingId: string) {
+  await hydrateWeddingDetails(weddingId);
   return db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId) as
     | {
         id: string;
@@ -28,7 +30,7 @@ function formatINR(value: number | null | undefined): string {
 
 // 1. Complete Guest List (Excel)
 router.get('/:weddingId/guests.xlsx', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
-  const wedding = getWeddingInfo(String(req.params.weddingId));
+  const wedding = await getWeddingInfo(String(req.params.weddingId));
   if (!wedding) {
     res.status(404).json({ error: 'Wedding not found' });
     return;
@@ -106,7 +108,7 @@ router.get('/:weddingId/guests.xlsx', requireAuth, requireWeddingAccess('viewer'
 
 // 2a. Monetary Contribution Report (Excel)
 router.get('/:weddingId/monetary.xlsx', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
-  const wedding = getWeddingInfo(String(req.params.weddingId));
+  const wedding = await getWeddingInfo(String(req.params.weddingId));
   if (!wedding) {
     res.status(404).json({ error: 'Wedding not found' });
     return;
@@ -179,7 +181,7 @@ router.get('/:weddingId/monetary.xlsx', requireAuth, requireWeddingAccess('viewe
 function renderPdfHeader(
   doc: PDFKit.PDFDocument,
   title: string,
-  wedding: NonNullable<ReturnType<typeof getWeddingInfo>>
+  wedding: NonNullable<Awaited<ReturnType<typeof getWeddingInfo>>>
 ) {
   doc.rect(0, 0, doc.page.width, 105).fill('#702D3A');
   doc.fillColor('#DFC48C').font('Helvetica-Bold').fontSize(10).text('WEDDING BOOK  •  DIGITAL KEEPSAKE', 45, 24, {
@@ -196,8 +198,8 @@ function renderPdfHeader(
 }
 
 // 2b. Monetary Contribution Report (PDF)
-router.get('/:weddingId/monetary.pdf', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
-  const wedding = getWeddingInfo(String(req.params.weddingId));
+router.get('/:weddingId/monetary.pdf', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = await getWeddingInfo(String(req.params.weddingId));
   if (!wedding) {
     res.status(404).json({ error: 'Wedding not found' });
     return;
@@ -249,8 +251,8 @@ router.get('/:weddingId/monetary.pdf', requireAuth, requireWeddingAccess('viewer
 });
 
 // 3. Physical Gift Report (PDF)
-router.get('/:weddingId/physical.pdf', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
-  const wedding = getWeddingInfo(String(req.params.weddingId));
+router.get('/:weddingId/physical.pdf', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = await getWeddingInfo(String(req.params.weddingId));
   if (!wedding) {
     res.status(404).json({ error: 'Wedding not found' });
     return;
@@ -294,8 +296,8 @@ router.get('/:weddingId/physical.pdf', requireAuth, requireWeddingAccess('viewer
 });
 
 // 4. Complete Wedding Gift Book (Printable Keepsake PDF)
-router.get('/:weddingId/wedding-gift-book.pdf', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
-  const wedding = getWeddingInfo(String(req.params.weddingId));
+router.get('/:weddingId/wedding-gift-book.pdf', requireAuth, requireWeddingAccess('viewer'), async (req, res) => {
+  const wedding = await getWeddingInfo(String(req.params.weddingId));
   if (!wedding) {
     res.status(404).json({ error: 'Wedding not found' });
     return;

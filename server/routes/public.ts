@@ -5,6 +5,13 @@ import { isRazorpayConfigured } from '../config/env.js';
 import { uploadGiftPhotos } from '../middleware/upload.js';
 import { saveUploadedImage } from '../services/storage.js';
 import {
+  hydrateWeddingDetails,
+  hydrateWeddingRow,
+  invalidateWeddingHydration,
+  syncUpdate,
+  syncUpsert,
+} from '../services/supabaseSync.js';
+import {
   validateEmailAuthenticity,
   validatePhoneAuthenticity,
   validatePlaceAuthenticity,
@@ -12,7 +19,9 @@ import {
 
 const router = Router();
 
-router.get('/weddings/:slug', (req, res) => {
+router.get('/weddings/:slug', async (req, res) => {
+  const slug = String(req.params.slug);
+  await hydrateWeddingRow({ slug });
   const wedding = db
     .prepare(
       `SELECT id, wedding_code, slug, bride_name, groom_name, wedding_date, venue, city,
@@ -20,7 +29,7 @@ router.get('/weddings/:slug', (req, res) => {
               status, is_demo
        FROM weddings WHERE slug = ?`
     )
-    .get(String(req.params.slug)) as
+    .get(slug) as
     | {
         id: string;
         wedding_code: string;
@@ -49,10 +58,17 @@ router.get('/weddings/:slug', (req, res) => {
   // Increment scan count if qr token passed
   const qrToken = typeof req.query.qr === 'string' ? req.query.qr : null;
   if (qrToken) {
+    await hydrateWeddingDetails(wedding.id);
     db.prepare('UPDATE qr_codes SET scan_count = scan_count + 1 WHERE wedding_id = ? AND qr_token = ?').run(
       wedding.id,
       qrToken
     );
+    const updatedQr = db
+      .prepare('SELECT id, scan_count FROM qr_codes WHERE wedding_id = ? AND qr_token = ?')
+      .get(wedding.id, qrToken) as { id: string; scan_count: number } | undefined;
+    if (updatedQr) {
+      void syncUpdate('qr_codes', { scan_count: updatedQr.scan_count }, { id: updatedQr.id });
+    }
   }
 
   res.json({
@@ -70,11 +86,20 @@ router.post(
   uploadGiftPhotos.array('photos', 5),
   async (req, res) => {
     const slug = String(req.params.slug);
-    const wedding = db
+    let wedding = db
       .prepare('SELECT id, groom_name, bride_name, owner_user_id, status FROM weddings WHERE slug = ?')
       .get(slug) as
       | { id: string; groom_name: string; bride_name: string; owner_user_id: string; status: string }
       | undefined;
+
+    if (!wedding) {
+      await hydrateWeddingRow({ slug });
+      wedding = db
+        .prepare('SELECT id, groom_name, bride_name, owner_user_id, status FROM weddings WHERE slug = ?')
+        .get(slug) as
+        | { id: string; groom_name: string; bride_name: string; owner_user_id: string; status: string }
+        | undefined;
+    }
 
     if (!wedding || wedding.status !== 'active') {
       res.status(404).json({ error: 'Wedding not found or inactive.' });
@@ -134,7 +159,13 @@ router.post(
     `).run(giftId, wedding.id, guestId, data.giftName, data.giftDescription || null, estNum);
 
     const files = (req.files as Express.Multer.File[]) || [];
-    const uploadedUrls: string[] = [];
+    const uploadedPhotos: Array<{
+      id: string;
+      fileUrl: string;
+      fileName: string;
+      mimeType: string;
+      fileSize: number;
+    }> = [];
     const insertPhoto = db.prepare(`
       INSERT INTO gift_photos (id, wedding_id, gift_id, guest_id, file_url, file_name, mime_type, file_size_bytes, is_demo)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0)
@@ -142,9 +173,16 @@ router.post(
 
     for (const file of files) {
       const fileUrl = await saveUploadedImage(file, 'gifts');
-      uploadedUrls.push(fileUrl);
+      const photoId = generateId('photo');
+      uploadedPhotos.push({
+        id: photoId,
+        fileUrl,
+        fileName: file.originalname,
+        mimeType: file.mimetype,
+        fileSize: file.size,
+      });
       insertPhoto.run(
-        generateId('photo'),
+        photoId,
         wedding.id,
         giftId,
         guestId,
@@ -155,22 +193,66 @@ router.post(
       );
     }
 
+    const notifId = generateId('notif');
+    const notifTitle = 'New Physical Gift Registered';
+    const notifMsg = `${data.fullName} registered "${data.giftName}"${uploadedPhotos.length ? ` with ${uploadedPhotos.length} photo(s)` : ''}.`;
     db.prepare(`
       INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
       VALUES (?, ?, ?, ?, ?, 'gift')
-    `).run(
-      generateId('notif'),
-      wedding.id,
-      wedding.owner_user_id,
-      'New Physical Gift Registered',
-      `${data.fullName} registered "${data.giftName}"${uploadedUrls.length ? ` with ${uploadedUrls.length} photo(s)` : ''}.`
-    );
+    `).run(notifId, wedding.id, wedding.owner_user_id, notifTitle, notifMsg);
+
+    await syncUpsert('guests', {
+      id: guestId,
+      wedding_id: wedding.id,
+      full_name: data.fullName,
+      address: data.address || null,
+      mobile: data.mobile || null,
+      preferred_language: data.preferredLanguage,
+      is_demo: false,
+    });
+    await syncUpsert('gifts', {
+      id: giftId,
+      wedding_id: wedding.id,
+      guest_id: guestId,
+      gift_type: 'physical',
+      gift_name: data.giftName,
+      gift_description: data.giftDescription || null,
+      estimated_value: estNum,
+      status: 'recorded',
+      is_demo: false,
+    });
+    if (uploadedPhotos.length > 0) {
+      await syncUpsert(
+        'gift_photos',
+        uploadedPhotos.map((ph) => ({
+          id: ph.id,
+          wedding_id: wedding.id,
+          gift_id: giftId,
+          guest_id: guestId,
+          file_url: ph.fileUrl,
+          file_name: ph.fileName,
+          mime_type: ph.mimeType,
+          file_size_bytes: ph.fileSize,
+          is_demo: false,
+        }))
+      );
+    }
+    await syncUpsert('notifications', {
+      id: notifId,
+      wedding_id: wedding.id,
+      user_id: wedding.owner_user_id,
+      title: notifTitle,
+      message: notifMsg,
+      type: 'gift',
+      is_read: false,
+    });
+    invalidateWeddingHydration(wedding.id);
 
     res.status(201).json({
       message: 'Thank you for being part of our special day. Your gift has been recorded successfully!',
       guestId,
       giftId,
-      photoCount: uploadedUrls.length,
+      photoCount: uploadedPhotos.length,
     });
   }
 );
@@ -232,9 +314,15 @@ router.post('/issues', async (req, res) => {
 
   let weddingId: string | null = null;
   if (parsed.data.weddingCode) {
-    const w = db
+    let w = db
       .prepare('SELECT id FROM weddings WHERE wedding_code = ?')
       .get(parsed.data.weddingCode) as { id: string } | undefined;
+    if (!w) {
+      await hydrateWeddingRow({ weddingCode: parsed.data.weddingCode });
+      w = db
+        .prepare('SELECT id FROM weddings WHERE wedding_code = ?')
+        .get(parsed.data.weddingCode) as { id: string } | undefined;
+    }
     weddingId = w?.id ?? null;
   }
 
@@ -243,6 +331,15 @@ router.post('/issues', async (req, res) => {
     INSERT INTO reported_issues (id, wedding_id, reporter_email, subject, description, status)
     VALUES (?, ?, ?, ?, ?, 'open')
   `).run(id, weddingId, parsed.data.reporterEmail, parsed.data.subject, parsed.data.description);
+
+  await syncUpsert('reported_issues', {
+    id,
+    wedding_id: weddingId,
+    reporter_email: parsed.data.reporterEmail,
+    subject: parsed.data.subject,
+    description: parsed.data.description,
+    status: 'open',
+  });
 
   res.status(201).json({ id, message: 'Issue reported. Our support team will review it shortly.' });
 });

@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin, supabaseAuth } from '../services/supabase.js';
+import { hydrateUserWeddingsFromSupabase, syncUpdate } from '../services/supabaseSync.js';
 import { sendPasswordResetOtp } from '../services/mailer.js';
 import {
   validateEmailAuthenticity,
@@ -88,6 +89,7 @@ router.post('/register', async (req, res) => {
   db.prepare(`
     UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
   `).run(userId, normalizedEmail);
+  void syncUpdate('wedding_members', { user_id: userId }, { invited_email: normalizedEmail });
 
   const authUser = {
     id: userId,
@@ -187,7 +189,7 @@ router.post('/login', async (req, res) => {
         email: string;
         mobile: string;
         password_hash: string;
-        role: 'couple' | 'family_admin' | 'family_viewer' | 'admin';
+        role: 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin';
         is_active: number;
       }
     | undefined;
@@ -209,7 +211,7 @@ router.post('/login', async (req, res) => {
         email: String(sbUser.email).toLowerCase(),
         mobile: sbUser.mobile || normalizedMobile,
         password_hash: sbUser.password_hash || '',
-        role: (sbUser.role || 'couple') as 'couple' | 'family_admin' | 'family_viewer' | 'admin',
+        role: (sbUser.role || 'couple') as 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin',
         is_active: sbUser.is_active === false ? 0 : 1,
       };
       db.prepare(
@@ -258,7 +260,7 @@ router.post('/login', async (req, res) => {
             email: (sbAuthData.user.email || emailToSign).toLowerCase(),
             mobile: meta.mobile || `90${Date.now().toString().slice(-8)}`,
             password_hash: '__SUPABASE_AUTH__',
-            role: (meta.role as 'couple' | 'family_admin' | 'family_viewer' | 'admin') || 'couple',
+            role: (meta.role as 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin') || 'couple',
             is_active: 1,
           };
           db.prepare(
@@ -318,6 +320,7 @@ router.post('/login', async (req, res) => {
   db.prepare(`
     UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
   `).run(user.id, user.email.toLowerCase());
+  void syncUpdate('wedding_members', { user_id: user.id }, { invited_email: user.email.toLowerCase() });
 
   const authUser = {
     id: user.id,
@@ -561,50 +564,8 @@ export function getAccessibleWeddings(userId: string, email: string, role?: stri
 }
 
 export async function hydrateAndGetWeddings(userId: string, email: string, role?: string) {
-  let weddings = getAccessibleWeddings(userId, email, role);
-  if (weddings.length === 0 && isSupabaseConfigured && supabaseAdmin) {
-    const query =
-      role === 'admin'
-        ? supabaseAdmin.from('weddings').select('*').order('created_at', { ascending: false })
-        : supabaseAdmin
-            .from('weddings')
-            .select('*')
-            .eq('owner_user_id', userId)
-            .order('created_at', { ascending: false });
-    const { data: sbWeddings } = await query;
-    if (sbWeddings?.length) {
-      for (const w of sbWeddings) {
-        db.prepare(`
-          INSERT OR IGNORE INTO weddings (
-            id, wedding_code, slug, owner_user_id, bride_name, groom_name,
-            wedding_date, venue, city, welcome_message, cover_photo_url, couple_photo_url,
-            upi_id, upi_payee_name, upi_note, subscription_tier, status, is_demo
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        `).run(
-          w.id,
-          w.wedding_code,
-          w.slug,
-          w.owner_user_id,
-          w.bride_name,
-          w.groom_name,
-          w.wedding_date,
-          w.venue,
-          w.city,
-          w.welcome_message,
-          w.cover_photo_url || null,
-          w.couple_photo_url || null,
-          w.upi_id || null,
-          w.upi_payee_name || null,
-          w.upi_note || null,
-          w.subscription_tier || 'royal',
-          w.status || 'active',
-          w.is_demo ? 1 : 0
-        );
-      }
-      weddings = getAccessibleWeddings(userId, email, role);
-    }
-  }
-  return weddings;
+  await hydrateUserWeddingsFromSupabase(userId, email, role);
+  return getAccessibleWeddings(userId, email, role);
 }
 
 export default router;

@@ -3,15 +3,26 @@ import jwt from 'jsonwebtoken';
 import { env, isSupabaseConfigured } from '../config/env.js';
 import { db } from '../db/database.js';
 import { supabaseAdmin } from '../services/supabase.js';
+import { hydrateWeddingDetails } from '../services/supabaseSync.js';
 
 export interface AuthUser {
   id: string;
   email: string;
   mobile: string;
-  role: 'couple' | 'family_admin' | 'family_viewer' | 'admin';
+  role: 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin';
   bride_name: string;
   groom_name: string;
   full_name: string;
+}
+
+export const SUPER_ADMIN_EMAIL = 'abhipvkl@gmail.com';
+
+export function isSuperAdminUser(user?: Pick<AuthUser, 'role' | 'email'> | null): boolean {
+  return Boolean(user && user.role === 'admin' && user.email.toLowerCase() === SUPER_ADMIN_EMAIL);
+}
+
+export function isAdminPanelUser(user?: Pick<AuthUser, 'role'> | null): boolean {
+  return Boolean(user && (user.role === 'admin' || user.role === 'sub_admin'));
 }
 
 export interface AuthedRequest extends Request {
@@ -197,8 +208,20 @@ export function requireAdmin(req: AuthedRequest, res: Response, next: NextFuncti
     res.status(401).json({ error: 'Authentication required.' });
     return;
   }
-  if (req.user.role !== 'admin') {
+  if (!isAdminPanelUser(req.user)) {
     res.status(403).json({ error: 'Platform administrator access required.' });
+    return;
+  }
+  next();
+}
+
+export function requireSuperAdmin(req: AuthedRequest, res: Response, next: NextFunction): void {
+  if (!req.user) {
+    res.status(401).json({ error: 'Authentication required.' });
+    return;
+  }
+  if (!isSuperAdminUser(req.user)) {
+    res.status(403).json({ error: 'Super Admin privileges required for this action.' });
     return;
   }
   next();
@@ -208,8 +231,8 @@ export function getWeddingRoleForUser(
   weddingId: string,
   user: AuthUser
 ): 'owner' | 'admin' | 'viewer' | null {
-  // Platform owner/admin has full owner-level access across the site to manage and update records
-  if (user.role === 'admin') return 'owner';
+  // Only the Super Admin has owner-level access across the site to manage and update records
+  if (isSuperAdminUser(user)) return 'owner';
 
   const wedding = db
     .prepare('SELECT owner_user_id FROM weddings WHERE id = ?')
@@ -231,7 +254,7 @@ export function getWeddingRoleForUser(
 
 export function requireWeddingAccess(minRole: 'viewer' | 'admin' | 'owner' = 'viewer') {
   const rank = { viewer: 1, admin: 2, owner: 3 };
-  return (req: AuthedRequest, res: Response, next: NextFunction): void => {
+  return async (req: AuthedRequest, res: Response, next: NextFunction): Promise<void> => {
     if (!req.user) {
       res.status(401).json({ error: 'Authentication required.' });
       return;
@@ -242,7 +265,11 @@ export function requireWeddingAccess(minRole: 'viewer' | 'admin' | 'owner' = 'vi
       return;
     }
 
-    const role = getWeddingRoleForUser(weddingId, req.user);
+    let role = getWeddingRoleForUser(weddingId, req.user);
+    if (!role && isSupabaseConfigured) {
+      await hydrateWeddingDetails(weddingId);
+      role = getWeddingRoleForUser(weddingId, req.user);
+    }
     if (!role) {
       res.status(403).json({ error: 'You do not have permission to access this wedding book.' });
       return;

@@ -7,10 +7,14 @@ export interface User {
   id: string;
   email: string;
   mobile: string;
-  role: 'couple' | 'family_admin' | 'family_viewer' | 'admin';
+  role: 'couple' | 'family_admin' | 'family_viewer' | 'sub_admin' | 'admin';
   bride_name: string;
   groom_name: string;
   full_name: string;
+}
+
+export function isAdminRole(role?: string | null): boolean {
+  return role === 'admin' || role === 'sub_admin';
 }
 
 export interface Wedding {

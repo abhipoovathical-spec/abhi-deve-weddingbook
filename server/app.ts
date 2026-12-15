@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
-import { env } from './config/env.js';
+import { env, isSupabaseConfigured } from './config/env.js';
 import { ensureDatabaseReady } from './db/database.js';
 import { ensureSupabaseAdminSeed } from './services/supabaseSeed.js';
 import authRoutes from './routes/auth.js';
@@ -95,7 +95,12 @@ const publicSubmitLimiter = rateLimit({
 app.use('/uploads', express.static(env.uploadsDir));
 
 app.get('/api/health', (_req, res) => {
-  res.json({ ok: true, service: 'Wedding Book API', timestamp: new Date().toISOString() });
+  res.json({
+    ok: true,
+    service: 'Wedding Book API',
+    supabase: isSupabaseConfigured ? 'connected' : 'disabled',
+    timestamp: new Date().toISOString(),
+  });
 });
 
 app.use('/api/auth', authLimiter, authRoutes);

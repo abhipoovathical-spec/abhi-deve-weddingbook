@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { BookHeart, Menu, X, LayoutDashboard, ShieldCheck, LogOut } from 'lucide-react';
-import { useAuth } from '../context/AuthContext';
+import { isAdminRole, useAuth } from '../context/AuthContext';
 import { t } from '../i18n/translations';
 import { LanguageSelector } from './LanguageSelector';
 import { ThemeSwitcher } from './ThemeSwitcher';
@@ -95,15 +95,15 @@ export const Navbar: React.FC = () => {
           {user ? (
             <>
               <Link
-                to={user.role === 'admin' ? '/admin' : '/dashboard'}
+                to={isAdminRole(user.role) ? '/admin' : '/dashboard'}
                 className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border border-[#667765] bg-[#667765] px-4 py-2 text-xs font-semibold uppercase tracking-wider text-white shadow-sm transition duration-300 hover:border-[#899889] hover:bg-[#899889]"
               >
-                {user.role === 'admin' ? (
+                {isAdminRole(user.role) ? (
                   <ShieldCheck className="h-4 w-4 text-[#F8F6EF]" />
                 ) : (
                   <LayoutDashboard className="h-4 w-4 text-[#F8F6EF]" />
                 )}
-                {user.role === 'admin' ? 'Admin Panel' : 'Dashboard'}
+                {isAdminRole(user.role) ? 'Admin Panel' : 'Dashboard'}
               </Link>
               <button
                 type="button"
@@ -195,11 +195,11 @@ export const Navbar: React.FC = () => {
                 {user ? (
                   <>
                     <Link
-                      to={user.role === 'admin' ? '/admin' : '/dashboard'}
+                      to={isAdminRole(user.role) ? '/admin' : '/dashboard'}
                       onClick={() => setMobileOpen(false)}
                       className="rounded-xl bg-[#667765] px-4 py-2.5 text-center text-sm font-semibold text-white"
                     >
-                      Open {user.role === 'admin' ? 'Admin Panel' : 'Couple Dashboard'}
+                      Open {isAdminRole(user.role) ? 'Admin Panel' : 'Couple Dashboard'}
                     </Link>
                     <button
                       type="button"

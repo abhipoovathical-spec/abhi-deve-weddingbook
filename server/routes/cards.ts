@@ -5,6 +5,7 @@ import { db, generateId } from '../db/database.js';
 import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth } from '../middleware/auth.js';
+import { syncDelete, syncUpdate, syncUpsert } from '../services/supabaseSync.js';
 import {
   validatePhoneAuthenticity,
   validatePlaceAuthenticity,
@@ -160,7 +161,7 @@ router.get('/', requireAuth, async (req: AuthedRequest, res) => {
   res.json({ cards: rows.map(serializeCard) });
 });
 
-router.post('/', requireAuth, (req: AuthedRequest, res) => {
+router.post('/', requireAuth, async (req: AuthedRequest, res) => {
   const parsed = weddingCardSchema.safeParse(req.body);
   if (!parsed.success) {
     res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid card details' });
@@ -215,30 +216,23 @@ router.post('/', requireAuth, (req: AuthedRequest, res) => {
     unknown
   >;
 
-  if (isSupabaseConfigured && supabaseAdmin) {
-    supabaseAdmin
-      .from('wedding_cards')
-      .upsert({
-        id,
-        wedding_id: data.weddingId || null,
-        user_id: req.user!.id,
-        slug,
-        groom_name: data.groomName,
-        bride_name: data.brideName,
-        marriage_date: data.marriageDate,
-        wedding_time: data.weddingTime,
-        venue_name: data.venueName,
-        venue_address: data.venueAddress,
-        maps_url: data.mapsUrl || null,
-        schedule_json: data.schedule,
-        invitation_message: data.invitationMessage,
-        rsvp_phone: data.rsvpPhone || null,
-        theme: data.theme,
-      })
-      .then(({ error }) => {
-        if (error) console.warn('Supabase card sync warning:', error.message);
-      });
-  }
+  await syncUpsert('wedding_cards', {
+    id,
+    wedding_id: data.weddingId || null,
+    user_id: req.user!.id,
+    slug,
+    groom_name: data.groomName,
+    bride_name: data.brideName,
+    marriage_date: data.marriageDate,
+    wedding_time: data.weddingTime,
+    venue_name: data.venueName,
+    venue_address: data.venueAddress,
+    maps_url: data.mapsUrl || null,
+    schedule_json: data.schedule,
+    invitation_message: data.invitationMessage,
+    rsvp_phone: data.rsvpPhone || null,
+    theme: data.theme,
+  });
 
   res.status(201).json({
     card: serializeCard(created),
@@ -246,11 +240,23 @@ router.post('/', requireAuth, (req: AuthedRequest, res) => {
   });
 });
 
-router.put('/:cardId', requireAuth, (req: AuthedRequest, res) => {
+router.put('/:cardId', requireAuth, async (req: AuthedRequest, res) => {
   const cardId = String(req.params.cardId);
-  const existing = db
+  let existing = db
     .prepare('SELECT id, user_id FROM wedding_cards WHERE id = ?')
     .get(cardId) as { id: string; user_id: string } | undefined;
+
+  if (!existing && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbCard } = await supabaseAdmin
+      .from('wedding_cards')
+      .select('*')
+      .eq('id', cardId)
+      .maybeSingle();
+    if (sbCard) {
+      hydrateCardRow(sbCard as Record<string, unknown>);
+      existing = { id: String(sbCard.id), user_id: String(sbCard.user_id) };
+    }
+  }
 
   if (!existing) {
     res.status(404).json({ error: 'Wedding card not found.' });
@@ -309,37 +315,44 @@ router.put('/:cardId', requireAuth, (req: AuthedRequest, res) => {
     unknown
   >;
 
-  if (isSupabaseConfigured && supabaseAdmin) {
-    supabaseAdmin
-      .from('wedding_cards')
-      .update({
-        groom_name: data.groomName,
-        bride_name: data.brideName,
-        marriage_date: data.marriageDate,
-        wedding_time: data.weddingTime,
-        venue_name: data.venueName,
-        venue_address: data.venueAddress,
-        maps_url: data.mapsUrl || null,
-        schedule_json: data.schedule,
-        invitation_message: data.invitationMessage,
-        rsvp_phone: data.rsvpPhone || null,
-        theme: data.theme,
-        updated_at: new Date().toISOString(),
-      })
-      .eq('id', cardId)
-      .then(({ error }) => {
-        if (error) console.warn('Supabase card update warning:', error.message);
-      });
-  }
+  await syncUpdate(
+    'wedding_cards',
+    {
+      groom_name: data.groomName,
+      bride_name: data.brideName,
+      marriage_date: data.marriageDate,
+      wedding_time: data.weddingTime,
+      venue_name: data.venueName,
+      venue_address: data.venueAddress,
+      maps_url: data.mapsUrl || null,
+      schedule_json: data.schedule,
+      invitation_message: data.invitationMessage,
+      rsvp_phone: data.rsvpPhone || null,
+      theme: data.theme,
+      updated_at: new Date().toISOString(),
+    },
+    { id: cardId }
+  );
 
   res.json({ card: serializeCard(updated) });
 });
 
-router.delete('/:cardId', requireAuth, (req: AuthedRequest, res) => {
+router.delete('/:cardId', requireAuth, async (req: AuthedRequest, res) => {
   const cardId = String(req.params.cardId);
-  const existing = db
+  let existing = db
     .prepare('SELECT id, user_id FROM wedding_cards WHERE id = ?')
     .get(cardId) as { id: string; user_id: string } | undefined;
+
+  if (!existing && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbCard } = await supabaseAdmin
+      .from('wedding_cards')
+      .select('id, user_id')
+      .eq('id', cardId)
+      .maybeSingle();
+    if (sbCard) {
+      existing = { id: String(sbCard.id), user_id: String(sbCard.user_id) };
+    }
+  }
 
   if (!existing) {
     res.status(404).json({ error: 'Wedding card not found.' });
@@ -351,15 +364,7 @@ router.delete('/:cardId', requireAuth, (req: AuthedRequest, res) => {
   }
 
   db.prepare('DELETE FROM wedding_cards WHERE id = ?').run(cardId);
-  if (isSupabaseConfigured && supabaseAdmin) {
-    supabaseAdmin
-      .from('wedding_cards')
-      .delete()
-      .eq('id', cardId)
-      .then(({ error }) => {
-        if (error) console.warn('Supabase card delete warning:', error.message);
-      });
-  }
+  await syncDelete('wedding_cards', { id: cardId });
   res.json({ ok: true });
 });
 

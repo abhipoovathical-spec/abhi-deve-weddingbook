@@ -131,7 +131,7 @@ export function initSchemaAndAdmin(): void {
       email TEXT UNIQUE NOT NULL,
       mobile TEXT UNIQUE NOT NULL,
       password_hash TEXT NOT NULL,
-      role TEXT NOT NULL DEFAULT 'couple' CHECK (role IN ('couple', 'family_admin', 'family_viewer', 'admin')),
+      role TEXT NOT NULL DEFAULT 'couple' CHECK (role IN ('couple', 'family_admin', 'family_viewer', 'sub_admin', 'admin')),
       is_active INTEGER NOT NULL DEFAULT 1,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now'))
@@ -383,11 +383,104 @@ export function initSchemaAndAdmin(): void {
         PRAGMA foreign_keys = ON;
       `);
     }
+    const userSqlRow = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'")
+      .get() as { sql?: string } | undefined;
+    if (userSqlRow?.sql && !userSqlRow.sql.includes('sub_admin')) {
+      db.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          bride_name TEXT NOT NULL,
+          groom_name TEXT NOT NULL,
+          full_name TEXT NOT NULL,
+          email TEXT UNIQUE NOT NULL,
+          mobile TEXT UNIQUE NOT NULL,
+          password_hash TEXT NOT NULL,
+          role TEXT NOT NULL DEFAULT 'couple' CHECK (role IN ('couple', 'family_admin', 'family_viewer', 'sub_admin', 'admin')),
+          is_active INTEGER NOT NULL DEFAULT 1,
+          created_at TEXT NOT NULL DEFAULT (datetime('now')),
+          updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO users_new SELECT id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active, created_at, updated_at FROM users;
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+        PRAGMA foreign_keys = ON;
+      `);
+    }
   } catch (err) {
     console.warn('SQLite migration warning:', err);
   }
 
+  normalizeLegacyIdsToUuids();
   cleanupDemoAndSeedAdmin();
+}
+
+const ADMIN_USER_UUID = '8b33b886-0b65-4a36-9622-80dc766aa665';
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const LEGACY_PREFIX_RE = /^(?:user|wed|wm|guest|gift|pay|photo|qr|sub|notif|card|rst|issue)-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/i;
+
+function toCanonicalUuid(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  if (raw === 'user-admin-real') return ADMIN_USER_UUID;
+  if (UUID_RE.test(raw)) return raw;
+  const match = LEGACY_PREFIX_RE.exec(raw);
+  return match ? match[1] : raw;
+}
+
+function normalizeLegacyIdsToUuids(): void {
+  const tableColumns: Array<{ table: string; cols: string[] }> = [
+    { table: 'users', cols: ['id'] },
+    { table: 'weddings', cols: ['id', 'owner_user_id'] },
+    { table: 'wedding_members', cols: ['id', 'wedding_id', 'user_id', 'invited_by'] },
+    { table: 'guests', cols: ['id', 'wedding_id'] },
+    { table: 'gifts', cols: ['id', 'wedding_id', 'guest_id'] },
+    { table: 'payments', cols: ['id', 'wedding_id', 'guest_id', 'gift_id'] },
+    { table: 'gift_photos', cols: ['id', 'wedding_id', 'gift_id', 'guest_id'] },
+    { table: 'qr_codes', cols: ['id', 'wedding_id'] },
+    { table: 'subscriptions', cols: ['id', 'wedding_id'] },
+    { table: 'notifications', cols: ['id', 'wedding_id', 'user_id'] },
+    { table: 'wedding_cards', cols: ['id', 'wedding_id', 'user_id'] },
+    { table: 'password_resets', cols: ['id', 'user_id'] },
+    { table: 'reported_issues', cols: ['id', 'wedding_id'] },
+  ];
+
+  let needsMigration = false;
+  for (const { table, cols } of tableColumns) {
+    const rows = db.prepare(`SELECT ${cols.join(', ')} FROM ${table}`).all() as Array<Record<string, string | null>>;
+    if (rows.some((r) => cols.some((c) => r[c] && toCanonicalUuid(r[c]) !== r[c]))) {
+      needsMigration = true;
+      break;
+    }
+  }
+  if (!needsMigration) return;
+
+  db.exec('PRAGMA foreign_keys = OFF;');
+  try {
+    for (const { table, cols } of tableColumns) {
+      const rows = db.prepare(`SELECT rowid, ${cols.join(', ')} FROM ${table}`).all() as Array<
+        Record<string, string | number | null>
+      >;
+      for (const row of rows) {
+        const updates: string[] = [];
+        const values: Array<string | number | null> = [];
+        for (const col of cols) {
+          const val = row[col] as string | null;
+          const next = toCanonicalUuid(val);
+          if (val && next && next !== val) {
+            updates.push(`${col} = ?`);
+            values.push(next);
+          }
+        }
+        if (updates.length > 0) {
+          values.push(row.rowid as number);
+          db.prepare(`UPDATE ${table} SET ${updates.join(', ')} WHERE rowid = ?`).run(...values);
+        }
+      }
+    }
+  } finally {
+    db.exec('PRAGMA foreign_keys = ON;');
+  }
 }
 
 function cleanupDemoAndSeedAdmin(): void {
@@ -402,6 +495,12 @@ function cleanupDemoAndSeedAdmin(): void {
 
   const adminEmail = 'abhipvkl@gmail.com';
   const adminHash = bcrypt.hashSync('10082006', 10);
+
+  // Only the Super Admin holds the main 'admin' role
+  db.prepare("UPDATE users SET role = 'sub_admin' WHERE role = 'admin' AND LOWER(email) <> LOWER(?)").run(
+    adminEmail
+  );
+
   const existingAdmin = db
     .prepare('SELECT id FROM users WHERE LOWER(email) = LOWER(?)')
     .get(adminEmail) as { id: string } | undefined;
@@ -411,10 +510,10 @@ function cleanupDemoAndSeedAdmin(): void {
       INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
       VALUES (?, ?, ?, ?, ?, ?, ?, 'admin', 1)
     `).run(
-      'user-admin-real',
+      ADMIN_USER_UUID,
       'Platform',
       'Owner',
-      'ABHINAND (Owner & Admin)',
+      'ABHINAND (Super Admin)',
       adminEmail,
       '9847000001',
       adminHash
