@@ -1,5 +1,23 @@
 import dns from 'node:dns/promises';
 
+export function validateUpiId(
+  raw: string | undefined | null,
+  required = false
+): { ok: true; normalized: string } | { ok: false; error: string } {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) {
+    if (required) return { ok: false, error: 'UPI ID is required.' };
+    return { ok: true, normalized: '' };
+  }
+  if (!/^[a-z0-9.\-_]{2,64}@[a-z]{2,32}$/.test(clean)) {
+    return {
+      ok: false,
+      error: 'Enter a valid UPI ID (e.g., name@okaxis, 9876543210@ybl, couple@upi).',
+    };
+  }
+  return { ok: true, normalized: clean };
+}
+
 const DISPOSABLE_EMAIL_DOMAINS = new Set([
   'mailinator.com',
   'tempmail.com',

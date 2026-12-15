@@ -80,7 +80,7 @@ CREATE TABLE IF NOT EXISTS public.gifts (
   gift_description TEXT,
   estimated_value NUMERIC(12, 2),
   amount NUMERIC(12, 2),
-  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'recorded', 'failed')),
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'unverified', 'verified', 'recorded', 'failed')),
   is_demo BOOLEAN NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -98,10 +98,11 @@ CREATE TABLE IF NOT EXISTS public.payments (
   razorpay_payment_id TEXT UNIQUE,
   razorpay_signature TEXT,
   transaction_ref TEXT,
+  upi_id TEXT,
   payment_method TEXT DEFAULT 'upi',
-  provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation')),
+  provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
   supporting_screenshot_url TEXT,
-  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'verified', 'failed', 'refunded')),
+  status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
   verified_at TIMESTAMPTZ,
   raw_payload JSONB,
   is_demo BOOLEAN NOT NULL DEFAULT FALSE,

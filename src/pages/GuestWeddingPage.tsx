@@ -83,6 +83,17 @@ export const GuestWeddingPage: React.FC = () => {
   } | null>(null);
   const [upiApp, setUpiApp] = useState('Google Pay');
   const [supportingShot, setSupportingShot] = useState<File | null>(null);
+  const [directUpiModal, setDirectUpiModal] = useState<{
+    paymentRecordId: string;
+    transactionRef: string;
+    amount: number;
+    upiId: string;
+    payeeName: string;
+    upiUri: string;
+    qrDataUrl: string;
+    status: string;
+  } | null>(null);
+  const [utrRef, setUtrRef] = useState('');
 
   // Physical
   const [giftName, setGiftName] = useState('');
@@ -153,6 +164,34 @@ export const GuestWeddingPage: React.FC = () => {
 
     setSubmitting(true);
     try {
+      // If couple configured a personal UPI ID, use Direct Fixed-Amount UPI Payment
+      if (data?.wedding?.upi_id) {
+        const direct = await apiFetch<{
+          paymentRecordId: string;
+          transactionRef: string;
+          amount: number;
+          upiId: string;
+          payeeName: string;
+          upiUri: string;
+          qrDataUrl: string;
+          status: string;
+        }>('/api/payments/direct-upi/initiate', {
+          method: 'POST',
+          body: JSON.stringify({
+            slug,
+            fullName: fullName.trim(),
+            address: address.trim(),
+            mobile: mobile.trim(),
+            preferredLanguage: language,
+            amount: activeAmount,
+            idempotencyKey,
+          }),
+        });
+        setUtrRef('');
+        setDirectUpiModal(direct);
+        return;
+      }
+
       const order = await apiFetch<{
         orderId: string;
         amountPaise: number;
@@ -810,6 +849,140 @@ export const GuestWeddingPage: React.FC = () => {
           </div>
         )}
       </main>
+
+      {/* Direct Fixed-Amount UPI Payment Modal */}
+      <AnimatePresence>
+        {directUpiModal && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-[#34372F]/65 p-4 backdrop-blur-sm"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.96, y: 12 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 8 }}
+              transition={{ duration: 0.3, ease: LUXURY_EASE }}
+              className="max-h-[92dvh] w-full max-w-md overflow-y-auto rounded-3xl border border-[#E4DFD2] bg-white p-6 shadow-2xl"
+            >
+              <div className="flex items-center justify-between border-b border-[#E4DFD2] pb-3">
+                <div>
+                  <span className="inline-block rounded-full bg-[#F1EEE5] px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider text-[#777B55]">
+                    Status: {directUpiModal.status.toUpperCase()}
+                  </span>
+                  <h3 className="font-display mt-1 text-xl font-bold text-[#34372F]">
+                    Pay Directly to Couple
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setDirectUpiModal(null)}
+                  className="rounded-full p-1 text-[#77776F] hover:bg-[#F1EEE5]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+
+              <div className="mt-4 rounded-2xl border border-[#C5AD82]/60 bg-[#F8F6EF] p-4 text-center">
+                <p className="text-xs uppercase tracking-wider text-[#77776F]">Fixed Gift Amount</p>
+                <p className="font-dashboard mt-1 text-3xl font-bold text-[#667765]">
+                  ₹{Number(directUpiModal.amount).toLocaleString('en-IN')}
+                </p>
+                <p className="mt-1 text-xs font-medium text-[#34372F]">
+                  To: {directUpiModal.payeeName}
+                </p>
+                <p className="font-mono text-[11px] text-[#77776F]">
+                  UPI ID: {directUpiModal.upiId} • Ref: {directUpiModal.transactionRef}
+                </p>
+              </div>
+
+              <div className="mt-4 text-center">
+                <p className="text-xs font-semibold text-[#34372F]">
+                  Scan Exact-Amount UPI QR Code
+                </p>
+                <div className="mx-auto mt-2 inline-block rounded-2xl border border-[#E4DFD2] bg-white p-2.5 shadow-sm">
+                  <img
+                    src={directUpiModal.qrDataUrl}
+                    alt="Direct UPI Payment QR"
+                    className="h-44 w-44 object-contain"
+                  />
+                </div>
+              </div>
+
+              <div className="mt-4 grid grid-cols-2 gap-2">
+                {[
+                  { label: 'Google Pay', href: directUpiModal.upiUri.replace('upi://pay?', 'tez://upi/pay?') },
+                  { label: 'PhonePe', href: directUpiModal.upiUri.replace('upi://pay?', 'phonepe://pay?') },
+                  { label: 'Paytm', href: directUpiModal.upiUri.replace('upi://pay?', 'paytmmp://pay?') },
+                  { label: 'Any UPI App', href: directUpiModal.upiUri },
+                ].map((app) => (
+                  <a
+                    key={app.label}
+                    href={app.href}
+                    className="rounded-xl border border-[#667765] bg-[#EEF1EC] py-2.5 text-center text-xs font-bold text-[#667765] transition hover:bg-[#667765] hover:text-white"
+                  >
+                    Open {app.label}
+                  </a>
+                ))}
+              </div>
+
+              <div className="mt-4 space-y-2.5 border-t border-[#E4DFD2] pt-4">
+                <p className="text-[11px] leading-relaxed text-[#77776F]">
+                  Money goes directly to the couple&apos;s bank account. After paying in your UPI app,
+                  optionally enter your 12-digit UTR/Ref below so the couple can confirm receipt:
+                </p>
+                <input
+                  type="text"
+                  value={utrRef}
+                  onChange={(e) => setUtrRef(e.target.value)}
+                  placeholder="Optional 12-digit UPI UTR / Reference"
+                  className="w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-xs outline-none focus:border-[#899889]"
+                />
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={async () => {
+                    setSubmitting(true);
+                    try {
+                      const res = await apiFetch<{
+                        status: string;
+                        transactionRef: string;
+                        message: string;
+                      }>('/api/payments/direct-upi/mark-unverified', {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          paymentRecordId: directUpiModal.paymentRecordId,
+                          utrRef: utrRef.trim(),
+                        }),
+                      });
+                      const savedAmount = directUpiModal.amount;
+                      setDirectUpiModal(null);
+                      setReceipt({
+                        type: 'monetary',
+                        message: `${res.message} (Status: ${res.status.toUpperCase()})`,
+                        amount: savedAmount,
+                        paymentId: directUpiModal.paymentRecordId,
+                        transactionRef: res.transactionRef,
+                        mode: 'direct_upi',
+                      });
+                    } catch (err) {
+                      setFormError(
+                        err instanceof Error ? err.message : 'Could not update payment status'
+                      );
+                    } finally {
+                      setSubmitting(false);
+                    }
+                  }}
+                  className="w-full rounded-xl bg-[#667765] py-3 text-xs font-bold uppercase tracking-wider text-white transition hover:bg-[#777B55] disabled:opacity-60"
+                >
+                  {submitting ? 'Submitting...' : 'I Have Completed Payment (Mark Unverified)'}
+                </button>
+              </div>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Transparent Test Verification Modal when Razorpay Keys are not set */}
       <AnimatePresence>

@@ -38,6 +38,7 @@ export const QrCodeTab: React.FC = () => {
   const [copied, setCopied] = useState(false);
   const [regenerating, setRegenerating] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [posterPhotoFailed, setPosterPhotoFailed] = useState(false);
 
   const loadQr = () => {
     if (!activeWedding) return;
@@ -45,6 +46,7 @@ export const QrCodeTab: React.FC = () => {
   };
 
   useEffect(() => {
+    setPosterPhotoFailed(false);
     loadQr();
   }, [activeWedding?.id]);
 
@@ -174,6 +176,17 @@ export const QrCodeTab: React.FC = () => {
           <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#667765]">
             Wedding Book
           </p>
+          {(activeWedding?.couple_photo_url || activeWedding?.cover_photo_url) &&
+            !posterPhotoFailed && (
+              <div className="mx-auto mt-3 h-24 w-24 overflow-hidden rounded-full border-2 border-[#C5AD82] shadow-sm">
+                <img
+                  src={activeWedding.couple_photo_url || activeWedding.cover_photo_url || ''}
+                  alt={`${qrData.wedding.groom_name} & ${qrData.wedding.bride_name}`}
+                  onError={() => setPosterPhotoFailed(true)}
+                  className="h-full w-full object-cover"
+                />
+              </div>
+            )}
           <p className="font-display mt-3 text-lg italic text-[#777B55]">
             &ldquo;Your Presence Makes Our Day Special!&rdquo;
           </p>

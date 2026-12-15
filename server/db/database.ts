@@ -192,7 +192,7 @@ export function initSchemaAndAdmin(): void {
       gift_description TEXT,
       estimated_value REAL,
       amount REAL,
-      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'verified', 'recorded', 'failed')),
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'unverified', 'verified', 'recorded', 'failed')),
       is_demo INTEGER NOT NULL DEFAULT 0,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -209,10 +209,11 @@ export function initSchemaAndAdmin(): void {
       razorpay_payment_id TEXT UNIQUE,
       razorpay_signature TEXT,
       transaction_ref TEXT,
+      upi_id TEXT,
       payment_method TEXT DEFAULT 'upi',
-      provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation')),
+      provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
       supporting_screenshot_url TEXT,
-      status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'verified', 'failed', 'refunded')),
+      status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
       verified_at TEXT,
       raw_payload TEXT,
       is_demo INTEGER NOT NULL DEFAULT 0,
@@ -311,6 +312,80 @@ export function initSchemaAndAdmin(): void {
     CREATE INDEX IF NOT EXISTS idx_wedding_cards_slug ON wedding_cards(slug);
     CREATE INDEX IF NOT EXISTS idx_wedding_cards_user ON wedding_cards(user_id);
   `);
+
+  try {
+    db.exec('ALTER TABLE payments ADD COLUMN upi_id TEXT');
+  } catch {
+    // column already exists
+  }
+
+  // Migrate existing SQLite payments/gifts tables if they still have older CHECK constraints
+  try {
+    const paySqlRow = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payments'")
+      .get() as { sql?: string } | undefined;
+    if (paySqlRow?.sql && (!paySqlRow.sql.includes('direct_upi') || !paySqlRow.sql.includes('unverified'))) {
+      db.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE payments_new (
+          id TEXT PRIMARY KEY,
+          wedding_id TEXT NOT NULL REFERENCES weddings(id) ON DELETE CASCADE,
+          guest_id TEXT NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+          gift_id TEXT NOT NULL REFERENCES gifts(id) ON DELETE CASCADE,
+          amount REAL NOT NULL CHECK (amount > 0),
+          currency TEXT NOT NULL DEFAULT 'INR',
+          idempotency_key TEXT UNIQUE NOT NULL,
+          razorpay_order_id TEXT UNIQUE,
+          razorpay_payment_id TEXT UNIQUE,
+          razorpay_signature TEXT,
+          transaction_ref TEXT,
+          upi_id TEXT,
+          payment_method TEXT DEFAULT 'upi',
+          provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
+          supporting_screenshot_url TEXT,
+          status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
+          verified_at TEXT,
+          raw_payload TEXT,
+          is_demo INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO payments_new (id, wedding_id, guest_id, gift_id, amount, currency, idempotency_key, razorpay_order_id, razorpay_payment_id, razorpay_signature, transaction_ref, upi_id, payment_method, provider_mode, supporting_screenshot_url, status, verified_at, raw_payload, is_demo, created_at)
+        SELECT id, wedding_id, guest_id, gift_id, amount, currency, idempotency_key, razorpay_order_id, razorpay_payment_id, razorpay_signature, transaction_ref, upi_id, payment_method, provider_mode, supporting_screenshot_url, status, verified_at, raw_payload, is_demo, created_at FROM payments;
+        DROP TABLE payments;
+        ALTER TABLE payments_new RENAME TO payments;
+        CREATE INDEX IF NOT EXISTS idx_payments_wedding_status ON payments(wedding_id, status);
+        PRAGMA foreign_keys = ON;
+      `);
+    }
+    const giftSqlRow = db
+      .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'gifts'")
+      .get() as { sql?: string } | undefined;
+    if (giftSqlRow?.sql && !giftSqlRow.sql.includes('unverified')) {
+      db.exec(`
+        PRAGMA foreign_keys = OFF;
+        CREATE TABLE gifts_new (
+          id TEXT PRIMARY KEY,
+          wedding_id TEXT NOT NULL REFERENCES weddings(id) ON DELETE CASCADE,
+          guest_id TEXT NOT NULL REFERENCES guests(id) ON DELETE CASCADE,
+          gift_type TEXT NOT NULL CHECK (gift_type IN ('monetary', 'physical')),
+          gift_name TEXT,
+          gift_description TEXT,
+          estimated_value REAL,
+          amount REAL,
+          status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'unverified', 'verified', 'recorded', 'failed')),
+          is_demo INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL DEFAULT (datetime('now'))
+        );
+        INSERT INTO gifts_new SELECT * FROM gifts;
+        DROP TABLE gifts;
+        ALTER TABLE gifts_new RENAME TO gifts;
+        CREATE INDEX IF NOT EXISTS idx_gifts_wedding ON gifts(wedding_id);
+        PRAGMA foreign_keys = ON;
+      `);
+    }
+  } catch (err) {
+    console.warn('SQLite migration warning:', err);
+  }
 
   cleanupDemoAndSeedAdmin();
 }

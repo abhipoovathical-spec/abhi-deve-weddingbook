@@ -111,6 +111,9 @@ router.post('/register', async (req, res) => {
         email_confirm: true,
         user_metadata: {
           full_name: fullName,
+          bride_name: brideName,
+          groom_name: groomName,
+          mobile: normalizedMobile,
           role: 'couple',
         },
       })
@@ -228,27 +231,59 @@ router.post('/login', async (req, res) => {
     }
   }
 
+  let authenticated = false;
+  let supabaseSession: { access_token: string; refresh_token: string } | null = null;
+  if (isSupabaseConfigured && supabaseAuth && (!user || user.email)) {
+    const emailToSign = user ? user.email : normalizedEmail;
+    if (emailToSign.includes('@')) {
+      const { data: sbAuthData, error: sbAuthErr } = await supabaseAuth.auth.signInWithPassword({
+        email: emailToSign,
+        password,
+      });
+      if (!sbAuthErr && sbAuthData?.user) {
+        authenticated = true;
+        if (sbAuthData.session) {
+          supabaseSession = {
+            access_token: sbAuthData.session.access_token,
+            refresh_token: sbAuthData.session.refresh_token,
+          };
+        }
+        if (!user) {
+          const meta = (sbAuthData.user.user_metadata || {}) as Record<string, string>;
+          const hydrated = {
+            id: sbAuthData.user.id,
+            bride_name: meta.bride_name || 'Bride',
+            groom_name: meta.groom_name || 'Groom',
+            full_name: meta.full_name || 'Couple',
+            email: (sbAuthData.user.email || emailToSign).toLowerCase(),
+            mobile: meta.mobile || `90${Date.now().toString().slice(-8)}`,
+            password_hash: '__SUPABASE_AUTH__',
+            role: (meta.role as 'couple' | 'family_admin' | 'family_viewer' | 'admin') || 'couple',
+            is_active: 1,
+          };
+          db.prepare(
+            `INSERT OR IGNORE INTO users
+             (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+          ).run(
+            hydrated.id,
+            hydrated.bride_name,
+            hydrated.groom_name,
+            hydrated.full_name,
+            hydrated.email,
+            hydrated.mobile,
+            hydrated.password_hash,
+            hydrated.role
+          );
+          user = hydrated;
+        }
+      }
+    }
+  }
+
   if (!user) {
     res.status(401).json({ error: 'Invalid email/mobile or password.' });
     return;
-  }
-
-  let authenticated = false;
-  let supabaseSession: { access_token: string; refresh_token: string } | null = null;
-  if (isSupabaseConfigured && supabaseAuth) {
-    const { data: sbAuthData, error: sbAuthErr } = await supabaseAuth.auth.signInWithPassword({
-      email: user.email,
-      password,
-    });
-    if (!sbAuthErr && sbAuthData?.user) {
-      authenticated = true;
-      if (sbAuthData.session) {
-        supabaseSession = {
-          access_token: sbAuthData.session.access_token,
-          refresh_token: sbAuthData.session.refresh_token,
-        };
-      }
-    }
   }
 
   // Legacy fallback only if user has not switched to Supabase Auth password reset

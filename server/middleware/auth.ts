@@ -136,6 +136,39 @@ export async function requireAuth(
           full_name: sbUser.full_name || 'Couple',
           is_active: sbUser.is_active === false ? 0 : 1,
         };
+      } else if (payload.email) {
+        // Fallback: hydrate directly from Supabase Auth user_metadata if public.users isn't created yet
+        const { data: sbAuth } = await supabaseAdmin.auth.getUser(token).catch(() => ({ data: { user: null } }));
+        const authUserRow = sbAuth?.user;
+        if (authUserRow?.email) {
+          const meta = (authUserRow.user_metadata || {}) as Record<string, string>;
+          const hydratedId = authUserRow.id;
+          const hydratedEmail = authUserRow.email.toLowerCase();
+          const hydratedMobile = meta.mobile || `90${Date.now().toString().slice(-8)}`;
+          db.prepare(
+            `INSERT OR IGNORE INTO users
+             (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, '__SUPABASE_AUTH__', ?, 1)`
+          ).run(
+            hydratedId,
+            meta.bride_name || 'Bride',
+            meta.groom_name || 'Groom',
+            meta.full_name || 'Couple',
+            hydratedEmail,
+            hydratedMobile,
+            meta.role || 'couple'
+          );
+          user = {
+            id: hydratedId,
+            email: hydratedEmail,
+            mobile: meta.mobile || '',
+            role: (meta.role as AuthUser['role']) || 'couple',
+            bride_name: meta.bride_name || 'Bride',
+            groom_name: meta.groom_name || 'Groom',
+            full_name: meta.full_name || 'Couple',
+            is_active: 1,
+          };
+        }
       }
     }
 

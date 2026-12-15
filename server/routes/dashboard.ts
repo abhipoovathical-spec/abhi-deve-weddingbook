@@ -1,5 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
+import { isSupabaseConfigured } from '../config/env.js';
+import { supabaseAdmin } from '../services/supabase.js';
 import { AuthedRequest, requireAuth, requireWeddingAccess } from '../middleware/auth.js';
 
 const router = Router();
@@ -126,7 +128,7 @@ router.get('/:weddingId/monetary', requireAuth, requireWeddingAccess('viewer'), 
   const contributions = db
     .prepare(
       `SELECT p.id, p.amount, p.currency, p.razorpay_order_id, p.razorpay_payment_id,
-              p.transaction_ref, p.payment_method, p.provider_mode, p.status,
+              p.transaction_ref, p.upi_id, p.payment_method, p.provider_mode, p.status,
               p.supporting_screenshot_url, p.verified_at, p.created_at, p.is_demo,
               g.full_name AS guest_name, g.mobile AS guest_mobile, g.address AS guest_address
        FROM payments p
@@ -202,6 +204,49 @@ router.get('/:weddingId/photos', requireAuth, requireWeddingAccess('viewer'), (r
 
   res.json({ photos: filtered });
 });
+
+router.patch(
+  '/:weddingId/payments/:paymentId/status',
+  requireAuth,
+  requireWeddingAccess('admin'),
+  async (req, res) => {
+    const weddingId = String(req.params.weddingId);
+    const paymentId = String(req.params.paymentId);
+    const nextStatus = String(req.body?.status || '').toLowerCase();
+
+    if (nextStatus !== 'verified' && nextStatus !== 'failed') {
+      res.status(400).json({ error: 'Status must be either verified or failed.' });
+      return;
+    }
+
+    const existing = db
+      .prepare('SELECT id, gift_id FROM payments WHERE id = ? AND wedding_id = ?')
+      .get(paymentId, weddingId) as { id: string; gift_id: string } | undefined;
+
+    if (!existing) {
+      res.status(404).json({ error: 'Payment record not found.' });
+      return;
+    }
+
+    const verifiedAt = nextStatus === 'verified' ? new Date().toISOString() : null;
+    db.prepare('UPDATE payments SET status = ?, verified_at = ? WHERE id = ?').run(
+      nextStatus,
+      verifiedAt,
+      paymentId
+    );
+    db.prepare('UPDATE gifts SET status = ? WHERE id = ?').run(nextStatus, existing.gift_id);
+
+    if (isSupabaseConfigured && supabaseAdmin) {
+      await supabaseAdmin
+        .from('payments')
+        .update({ status: nextStatus, verified_at: verifiedAt })
+        .eq('id', paymentId);
+      await supabaseAdmin.from('gifts').update({ status: nextStatus }).eq('id', existing.gift_id);
+    }
+
+    res.json({ ok: true, status: nextStatus });
+  }
+);
 
 router.post('/:weddingId/notifications/read', requireAuth, requireWeddingAccess('viewer'), (req, res) => {
   db.prepare('UPDATE notifications SET is_read = 1 WHERE wedding_id = ?').run(String(req.params.weddingId));

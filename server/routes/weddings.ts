@@ -13,6 +13,7 @@ import { getAccessibleWeddings } from './auth.js';
 import {
   validateEmailAuthenticity,
   validatePlaceAuthenticity,
+  validateUpiId,
 } from '../utils/validators.js';
 
 const router = Router();
@@ -83,6 +84,12 @@ router.post(
       res.status(400).json({ error: cityCheck.error });
       return;
     }
+    const upiCheck = validateUpiId(data.upiId, false);
+    if (!upiCheck.ok) {
+      res.status(400).json({ error: upiCheck.error });
+      return;
+    }
+    data.upiId = upiCheck.normalized;
     const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
     const coverFile = files.coverPhoto?.[0];
     const coupleFile = files.couplePhoto?.[0];
@@ -231,6 +238,12 @@ router.put(
       res.status(400).json({ error: cityCheck.error });
       return;
     }
+    const upiCheck = validateUpiId(data.upiId, false);
+    if (!upiCheck.ok) {
+      res.status(400).json({ error: upiCheck.error });
+      return;
+    }
+    data.upiId = upiCheck.normalized;
     db.prepare(`
       UPDATE weddings
       SET bride_name = ?, groom_name = ?, wedding_date = ?, venue = ?, city = ?,
