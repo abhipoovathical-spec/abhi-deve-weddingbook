@@ -96,27 +96,29 @@ export async function syncUpdate(
   table: string,
   patch: Record<string, unknown>,
   match: Record<string, unknown>
-): Promise<void> {
-  if (!isSupabaseConfigured || !supabaseAdmin) return;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabaseAdmin) return { ok: true };
   let q = supabaseAdmin.from(table).update(patch);
   for (const [col, val] of Object.entries(match)) {
     q = q.eq(col, val);
   }
   const { error } = await q;
   logSyncWarning(`${table} update`, error);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function syncDelete(
   table: string,
   match: Record<string, unknown>
-): Promise<void> {
-  if (!isSupabaseConfigured || !supabaseAdmin) return;
+): Promise<{ ok: boolean; error?: string }> {
+  if (!isSupabaseConfigured || !supabaseAdmin) return { ok: true };
   let q = supabaseAdmin.from(table).delete();
   for (const [col, val] of Object.entries(match)) {
     q = q.eq(col, val);
   }
   const { error } = await q;
   logSyncWarning(`${table} delete`, error);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 function upsertSqliteUser(u: Record<string, unknown>): void {

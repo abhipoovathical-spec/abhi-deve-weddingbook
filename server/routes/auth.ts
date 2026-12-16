@@ -96,6 +96,7 @@ router.post('/register', async (req, res) => {
   let authUid: string | null = null;
 
   // Create Supabase Auth user first so users.id matches auth.users.id across cold starts
+  let createdAuthInThisRequest = false;
   if (isSupabaseConfigured && supabaseAdmin) {
     const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
       email: normalizedEmail,
@@ -112,8 +113,33 @@ router.post('/register', async (req, res) => {
 
     if (createAuthErr) {
       console.warn('Supabase auth.createUser warning:', createAuthErr.message);
+      // Recover if a stale auth.users row exists for this email without a public.users profile
+      const { data: listed } = await supabaseAdmin.auth.admin
+        .listUsers({ page: 1, perPage: 1000 })
+        .catch(() => ({ data: { users: [] } }));
+      const staleAuth = listed?.users?.find(
+        (au) => (au.email || '').toLowerCase() === normalizedEmail
+      );
+      if (staleAuth?.id) {
+        authUid = staleAuth.id;
+        await supabaseAdmin.auth.admin
+          .updateUserById(staleAuth.id, {
+            password,
+            email_confirm: true,
+            user_metadata: {
+              full_name: fullName,
+              bride_name: brideName,
+              groom_name: groomName,
+              mobile: normalizedMobile,
+              role: 'couple',
+            },
+          })
+          .catch(() => undefined);
+      }
+    } else if (createdAuth?.user?.id) {
+      authUid = createdAuth.user.id;
+      createdAuthInThisRequest = true;
     }
-    authUid = createdAuth?.user?.id || null;
 
     if (supabaseAuth) {
       const { data: signInData } = await supabaseAuth.auth
@@ -131,19 +157,14 @@ router.post('/register', async (req, res) => {
     }
   }
 
-  const userId = authUid || generateId('user');
-
-  db.prepare(`
-    INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'couple')
-  `).run(userId, brideName, groomName, fullName, normalizedEmail, normalizedMobile, passwordHash);
+  let userId = authUid || generateId('user');
 
   if (isSupabaseConfigured && supabaseAdmin) {
     const syncRes = await syncUpsert(
       'users',
       {
         id: userId,
-        auth_uid: authUid,
+        auth_uid: authUid || userId,
         bride_name: brideName,
         groom_name: groomName,
         full_name: fullName,
@@ -156,10 +177,24 @@ router.post('/register', async (req, res) => {
       { onConflict: 'email' }
     );
     if (!syncRes.ok) {
+      if (createdAuthInThisRequest && authUid) {
+        await supabaseAdmin.auth.admin.deleteUser(authUid).catch(() => undefined);
+      }
       res.status(500).json({ error: 'Unable to save account to database. Please try again.' });
       return;
     }
+    const { data: savedRow } = await supabaseAdmin
+      .from('users')
+      .select('id')
+      .ilike('email', normalizedEmail)
+      .maybeSingle();
+    if (savedRow?.id) userId = String(savedRow.id);
   }
+
+  db.prepare(`
+    INSERT OR REPLACE INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+    VALUES (?, ?, ?, ?, ?, ?, ?, 'couple', 1)
+  `).run(userId, brideName, groomName, fullName, normalizedEmail, normalizedMobile, passwordHash);
 
   // Link any pending family member invitations for this email
   db.prepare(`
@@ -253,9 +288,18 @@ router.post('/login', async (req, res) => {
         is_active: sbUser.is_active === false ? 0 : 1,
       };
       db.prepare(
-        `INSERT OR IGNORE INTO users
+        `INSERT INTO users
          (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET
+           bride_name = excluded.bride_name,
+           groom_name = excluded.groom_name,
+           full_name = excluded.full_name,
+           email = excluded.email,
+           mobile = excluded.mobile,
+           password_hash = excluded.password_hash,
+           role = excluded.role,
+           is_active = excluded.is_active`
       ).run(
         hydrated.id,
         hydrated.bride_name,
@@ -349,13 +393,14 @@ router.post('/login', async (req, res) => {
     return;
   }
 
+  let legacyAuthUid: string | null = null;
   // Legacy fallback only if user has not switched to Supabase Auth password reset
   if (!authenticated && user.password_hash !== '__SUPABASE_AUTH__') {
     if (user.password_hash && bcrypt.compareSync(password, user.password_hash)) {
       authenticated = true;
       // Lazily ensure legacy user exists in Supabase Auth for future recovery
       if (isSupabaseConfigured && supabaseAdmin) {
-        await supabaseAdmin.auth.admin
+        const { data: legacyCreated } = await supabaseAdmin.auth.admin
           .createUser({
             email: user.email,
             password,
@@ -368,7 +413,8 @@ router.post('/login', async (req, res) => {
               role: user.role,
             },
           })
-          .catch(() => undefined);
+          .catch(() => ({ data: { user: null } }));
+        legacyAuthUid = legacyCreated?.user?.id || null;
       }
     }
   }
@@ -396,10 +442,32 @@ router.post('/login', async (req, res) => {
       user.password_hash && user.password_hash !== '__SUPABASE_AUTH__'
         ? user.password_hash
         : bcrypt.hashSync(password, 10);
-    await syncUpsert(
-      'users',
-      {
+    const { data: existingSb } = await supabaseAdmin
+      .from('users')
+      .select('id, auth_uid')
+      .ilike('email', user.email.toLowerCase())
+      .maybeSingle();
+
+    if (existingSb?.id) {
+      await syncUpdate(
+        'users',
+        {
+          bride_name: user.bride_name,
+          groom_name: user.groom_name,
+          full_name: user.full_name,
+          mobile: user.mobile,
+          password_hash: hashToPersist,
+          role: user.role,
+          is_active: true,
+          ...(legacyAuthUid && !existingSb.auth_uid ? { auth_uid: legacyAuthUid } : {}),
+          updated_at: new Date().toISOString(),
+        },
+        { id: existingSb.id }
+      );
+    } else {
+      await syncUpsert('users', {
         id: user.id,
+        auth_uid: legacyAuthUid || user.id,
         bride_name: user.bride_name,
         groom_name: user.groom_name,
         full_name: user.full_name,
@@ -409,9 +477,8 @@ router.post('/login', async (req, res) => {
         role: user.role,
         is_active: true,
         updated_at: new Date().toISOString(),
-      },
-      { onConflict: 'email' }
-    );
+      });
+    }
   }
 
   // Link any pending family invites on login
@@ -565,12 +632,33 @@ router.post('/forgot-password', async (req, res) => {
   // Generate 6-digit OTP with 10-minute expiry
   const otp = String(crypto.randomInt(100000, 1000000));
   const otpHash = crypto.createHash('sha256').update(`${user.email}:${otp}`).digest('hex');
+  const resetId = generateId('rst');
+  const expiresAtIso = new Date(Date.now() + 10 * 60 * 1000).toISOString();
 
   db.prepare('UPDATE password_resets SET used = 1 WHERE user_id = ? AND used = 0').run(user.id);
   db.prepare(`
     INSERT INTO password_resets (id, user_id, token, expires_at)
-    VALUES (?, ?, ?, datetime('now', '+10 minutes'))
-  `).run(generateId('rst'), user.id, otpHash);
+    VALUES (?, ?, ?, ?)
+  `).run(resetId, user.id, otpHash, expiresAtIso);
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    await supabaseAdmin
+      .from('password_resets')
+      .update({ used: true })
+      .eq('user_id', user.id)
+      .eq('used', false)
+      .then(() => undefined, () => undefined);
+    await supabaseAdmin
+      .from('password_resets')
+      .insert({
+        id: resetId,
+        user_id: user.id,
+        token: otpHash,
+        expires_at: expiresAtIso,
+        used: false,
+      })
+      .then(() => undefined, () => undefined);
+  }
 
   const mailRes = await sendPasswordResetOtp(user.email, otp);
   if (!mailRes.sent) {
@@ -598,9 +686,20 @@ router.post('/reset-password', async (req, res) => {
   }
 
   const normalizedEmail = parsed.data.email.toLowerCase();
-  const user = db
+  let user = db
     .prepare('SELECT id, email FROM users WHERE LOWER(email) = ?')
     .get(normalizedEmail) as { id: string; email: string } | undefined;
+
+  if (!user && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbUser } = await supabaseAdmin
+      .from('users')
+      .select('id, email, auth_uid')
+      .ilike('email', normalizedEmail)
+      .maybeSingle();
+    if (sbUser) {
+      user = { id: String(sbUser.id), email: String(sbUser.email).toLowerCase() };
+    }
+  }
 
   if (!user) {
     res.status(404).json({ error: 'Account not found.' });
@@ -612,13 +711,29 @@ router.post('/reset-password', async (req, res) => {
     .update(`${normalizedEmail}:${parsed.data.otp}`)
     .digest('hex');
 
-  const resetRow = db
+  let resetRow = db
     .prepare(
       `SELECT id, user_id FROM password_resets
        WHERE user_id = ? AND token = ? AND used = 0 AND expires_at > datetime('now')
        ORDER BY created_at DESC LIMIT 1`
     )
     .get(user.id, otpHash) as { id: string; user_id: string } | undefined;
+
+  if (!resetRow && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbReset } = await supabaseAdmin
+      .from('password_resets')
+      .select('id, user_id')
+      .eq('user_id', user.id)
+      .eq('token', otpHash)
+      .eq('used', false)
+      .gt('expires_at', new Date().toISOString())
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (sbReset) {
+      resetRow = { id: String(sbReset.id), user_id: String(sbReset.user_id) };
+    }
+  }
 
   if (!resetRow) {
     res.status(400).json({ error: 'OTP is invalid or has expired (10-minute limit).' });
@@ -633,6 +748,20 @@ router.post('/reset-password', async (req, res) => {
   db.prepare('UPDATE password_resets SET used = 1 WHERE id = ?').run(resetRow.id);
 
   if (isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbUserRow } = await supabaseAdmin
+      .from('users')
+      .select('id, auth_uid')
+      .ilike('email', normalizedEmail)
+      .maybeSingle();
+    const targetAuthUid = String(sbUserRow?.auth_uid || sbUserRow?.id || resetRow.user_id);
+    await supabaseAdmin.auth.admin
+      .updateUserById(targetAuthUid, { password: parsed.data.newPassword })
+      .catch(() => undefined);
+    await supabaseAdmin
+      .from('password_resets')
+      .update({ used: true })
+      .eq('id', resetRow.id)
+      .then(() => undefined, () => undefined);
     await supabaseAdmin
       .from('users')
       .update({ password_hash: hash, updated_at: new Date().toISOString() })

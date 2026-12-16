@@ -201,7 +201,7 @@ router.post(
       VALUES (?, ?, ?, ?, ?, 'gift')
     `).run(notifId, wedding.id, wedding.owner_user_id, notifTitle, notifMsg);
 
-    await syncUpsert('guests', {
+    const guestSync = await syncUpsert('guests', {
       id: guestId,
       wedding_id: wedding.id,
       full_name: data.fullName,
@@ -210,7 +210,7 @@ router.post(
       preferred_language: data.preferredLanguage,
       is_demo: false,
     });
-    await syncUpsert('gifts', {
+    const giftSync = await syncUpsert('gifts', {
       id: giftId,
       wedding_id: wedding.id,
       guest_id: guestId,
@@ -221,8 +221,9 @@ router.post(
       status: 'recorded',
       is_demo: false,
     });
+    let photoSync = { ok: true } as { ok: boolean; error?: string };
     if (uploadedPhotos.length > 0) {
-      await syncUpsert(
+      photoSync = await syncUpsert(
         'gift_photos',
         uploadedPhotos.map((ph) => ({
           id: ph.id,
@@ -236,6 +237,10 @@ router.post(
           is_demo: false,
         }))
       );
+    }
+    if (!guestSync.ok || !giftSync.ok || !photoSync.ok) {
+      res.status(500).json({ error: 'Unable to save gift record to database. Please try again.' });
+      return;
     }
     await syncUpsert('notifications', {
       id: notifId,

@@ -113,11 +113,28 @@ router.post('/direct-upi/initiate', async (req, res) => {
   }
 
   // Prevent duplicate pending records using idempotencyKey
-  const existing = db
+  let existing = db
     .prepare('SELECT id, transaction_ref, amount, status, upi_id FROM payments WHERE idempotency_key = ?')
     .get(data.idempotencyKey) as
     | { id: string; transaction_ref: string | null; amount: number; status: string; upi_id: string | null }
     | undefined;
+
+  if (!existing && isSupabaseConfigured && supabaseAdmin) {
+    const { data: sbPay } = await supabaseAdmin
+      .from('payments')
+      .select('id, transaction_ref, amount, status, upi_id')
+      .eq('idempotency_key', data.idempotencyKey)
+      .maybeSingle();
+    if (sbPay) {
+      existing = {
+        id: String(sbPay.id),
+        transaction_ref: (sbPay.transaction_ref as string | null) || null,
+        amount: Number(sbPay.amount),
+        status: String(sbPay.status),
+        upi_id: (sbPay.upi_id as string | null) || null,
+      };
+    }
+  }
 
   if (existing) {
     if (existing.status === 'verified') {
@@ -186,7 +203,7 @@ router.post('/direct-upi/initiate', async (req, res) => {
   );
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    await syncUpsert('guests', {
+    const guestSync = await syncUpsert('guests', {
       id: guestId,
       wedding_id: wedding.id,
       full_name: data.fullName,
@@ -195,7 +212,7 @@ router.post('/direct-upi/initiate', async (req, res) => {
       preferred_language: data.preferredLanguage,
       is_demo: false,
     });
-    await syncUpsert('gifts', {
+    const giftSync = await syncUpsert('gifts', {
       id: giftId,
       wedding_id: wedding.id,
       guest_id: guestId,
@@ -205,7 +222,7 @@ router.post('/direct-upi/initiate', async (req, res) => {
       status: 'pending',
       is_demo: false,
     });
-    await syncUpsert('payments', {
+    const paySync = await syncUpsert('payments', {
       id: paymentRecordId,
       wedding_id: wedding.id,
       guest_id: guestId,
@@ -220,6 +237,10 @@ router.post('/direct-upi/initiate', async (req, res) => {
       status: 'pending',
       is_demo: false,
     });
+    if (!guestSync.ok || !giftSync.ok || !paySync.ok) {
+      res.status(500).json({ error: 'Unable to save payment record to database. Please try again.' });
+      return;
+    }
     invalidateWeddingHydration(wedding.id);
   }
 
@@ -481,7 +502,7 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
   ).run(notifId, wedding.id, wedding.owner_user_id, notifTitle, notifMsg);
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    await syncUpsert('guests', {
+    const guestSync = await syncUpsert('guests', {
       id: guestId,
       wedding_id: wedding.id,
       full_name: data.fullName,
@@ -490,7 +511,7 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
       preferred_language: data.preferredLanguage,
       is_demo: false,
     });
-    await syncUpsert('gifts', {
+    const giftSync = await syncUpsert('gifts', {
       id: giftId,
       wedding_id: wedding.id,
       guest_id: guestId,
@@ -500,36 +521,51 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
       status: 'verified',
       is_demo: false,
     });
-    await Promise.all([
-      syncUpsert('payments', {
-        id: paymentId,
-        wedding_id: wedding.id,
-        guest_id: guestId,
-        gift_id: giftId,
-        amount: actualAmount,
-        currency: 'INR',
-        idempotency_key:
-          data.idempotencyKey || `ocr_${cleanUtr}_${paymentId.slice(0, 8)}`,
-        transaction_ref: cleanUtr,
-        upi_id: expectedUpi,
-        payment_method: 'upi',
-        provider_mode: 'ai_ocr_upi',
-        supporting_screenshot_url: screenshotUrl,
-        status: 'verified',
-        verified_at: verifiedAt,
-        raw_payload: rawPayloadObj,
-        is_demo: false,
-      }),
-      syncUpsert('notifications', {
-        id: notifId,
-        wedding_id: wedding.id,
-        user_id: wedding.owner_user_id,
-        title: notifTitle,
-        message: notifMsg,
-        type: 'payment',
-        is_read: false,
-      }),
-    ]);
+
+    const paymentPayload = {
+      id: paymentId,
+      wedding_id: wedding.id,
+      guest_id: guestId,
+      gift_id: giftId,
+      amount: actualAmount,
+      currency: 'INR',
+      idempotency_key:
+        data.idempotencyKey || `ocr_${cleanUtr}_${paymentId.slice(0, 8)}`,
+      transaction_ref: cleanUtr,
+      upi_id: expectedUpi,
+      payment_method: 'upi',
+      provider_mode: 'ai_ocr_upi',
+      supporting_screenshot_url: screenshotUrl,
+      status: 'verified',
+      verified_at: verifiedAt,
+      raw_payload: { ...rawPayloadObj, ocrEngine: 'ai_ocr_upi' },
+      is_demo: false,
+    };
+
+    let paySync = await syncUpsert('payments', paymentPayload);
+    if (!paySync.ok && paySync.error?.includes('payments_provider_mode_check')) {
+      paySync = await syncUpsert('payments', {
+        ...paymentPayload,
+        provider_mode: 'direct_upi',
+      });
+    }
+
+    if (!guestSync.ok || !giftSync.ok || !paySync.ok) {
+      res.status(500).json({
+        error: 'Payment was verified, but saving to cloud database failed. Please try submitting again.',
+      });
+      return;
+    }
+
+    await syncUpsert('notifications', {
+      id: notifId,
+      wedding_id: wedding.id,
+      user_id: wedding.owner_user_id,
+      title: notifTitle,
+      message: notifMsg,
+      type: 'payment',
+      is_read: false,
+    });
     invalidateWeddingHydration(wedding.id);
   }
 

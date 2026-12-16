@@ -461,6 +461,46 @@ CREATE POLICY "Users read own reported issues" ON public.reported_issues
   );
 
 -- ============================================================
+-- PASSWORD RESETS (Persistent OTP storage across serverless cold starts)
+-- ============================================================
+CREATE TABLE IF NOT EXISTS public.password_resets (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  user_id UUID NOT NULL REFERENCES public.users(id) ON DELETE CASCADE,
+  token TEXT NOT NULL,
+  expires_at TIMESTAMPTZ NOT NULL,
+  used BOOLEAN NOT NULL DEFAULT FALSE,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_password_resets_user ON public.password_resets(user_id);
+ALTER TABLE public.password_resets ENABLE ROW LEVEL SECURITY;
+
+-- ============================================================
+-- IDEMPOTENT SCHEMA DRIFT & CONSTRAINT MIGRATIONS
+-- (Updates existing live tables that CREATE TABLE IF NOT EXISTS skips)
+-- ============================================================
+ALTER TABLE public.users ADD COLUMN IF NOT EXISTS auth_uid UUID UNIQUE;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS supporting_screenshot_url TEXT;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS raw_payload JSONB;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS transaction_ref TEXT;
+ALTER TABLE public.payments ADD COLUMN IF NOT EXISTS upi_id TEXT;
+
+ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_provider_mode_check;
+ALTER TABLE public.payments
+  ADD CONSTRAINT payments_provider_mode_check
+  CHECK (provider_mode IN ('direct_upi', 'ai_ocr_upi', 'razorpay_live', 'test_simulation'));
+
+ALTER TABLE public.payments DROP CONSTRAINT IF EXISTS payments_status_check;
+ALTER TABLE public.payments
+  ADD CONSTRAINT payments_status_check
+  CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded'));
+
+ALTER TABLE public.gifts DROP CONSTRAINT IF EXISTS gifts_status_check;
+ALTER TABLE public.gifts
+  ADD CONSTRAINT gifts_status_check
+  CHECK (status IN ('pending', 'unverified', 'verified', 'recorded', 'failed'));
+
+-- ============================================================
 -- AUTO-UPSERT PROFILE TRIGGER WHEN auth.users ROW IS CREATED
 -- ============================================================
 CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
@@ -479,12 +519,12 @@ BEGIN
   v_bride := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'bride_name'), ''), 'Bride');
   v_groom := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'groom_name'), ''), 'Groom');
   v_full := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''), v_groom || ' & ' || v_bride);
-  v_mobile := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'mobile'), ''), '');
+  v_mobile := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'mobile'), ''), 'pending-' || LEFT(NEW.id::TEXT, 12));
   v_role := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'role'), ''), 'couple');
 
   INSERT INTO public.users (id, auth_uid, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
   VALUES (
-    NEW.id::TEXT,
+    NEW.id,
     NEW.id,
     v_bride,
     v_groom,

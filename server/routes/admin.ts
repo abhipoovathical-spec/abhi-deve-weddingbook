@@ -248,14 +248,8 @@ router.post('/sub-admins', requireSuperAdmin, async (req, res) => {
     return;
   }
 
-  const userId = generateId('user');
   const passwordHash = bcrypt.hashSync(parsed.data.password, 10);
   const fullName = parsed.data.fullName;
-
-  db.prepare(
-    `INSERT INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
-     VALUES (?, 'Sub', 'Admin', ?, ?, ?, ?, 'sub_admin', 1)`
-  ).run(userId, fullName, normalizedEmail, normalizedMobile, passwordHash);
 
   let authUid: string | null = null;
   if (isSupabaseConfigured && supabaseAdmin) {
@@ -275,12 +269,16 @@ router.post('/sub-admins', requireSuperAdmin, async (req, res) => {
       .catch(() => ({ data: { user: null } }));
 
     authUid = createdAuth?.user?.id || null;
+  }
 
-    await syncUpsert(
+  let userId = authUid || generateId('user');
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const syncRes = await syncUpsert(
       'users',
       {
         id: userId,
-        auth_uid: authUid,
+        auth_uid: authUid || userId,
         bride_name: 'Sub',
         groom_name: 'Admin',
         full_name: fullName,
@@ -292,8 +290,26 @@ router.post('/sub-admins', requireSuperAdmin, async (req, res) => {
       },
       { onConflict: 'email' }
     );
+    if (!syncRes.ok) {
+      if (authUid) {
+        await supabaseAdmin.auth.admin.deleteUser(authUid).catch(() => undefined);
+      }
+      res.status(500).json({ error: 'Unable to save sub-admin account to database.' });
+      return;
+    }
+    const { data: savedRow } = await supabaseAdmin
+      .from('users')
+      .select('id')
+      .ilike('email', normalizedEmail)
+      .maybeSingle();
+    if (savedRow?.id) userId = String(savedRow.id);
     invalidateAdminHydration();
   }
+
+  db.prepare(
+    `INSERT OR REPLACE INTO users (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+     VALUES (?, 'Sub', 'Admin', ?, ?, ?, ?, 'sub_admin', 1)`
+  ).run(userId, fullName, normalizedEmail, normalizedMobile, passwordHash);
 
   const created = db
     .prepare('SELECT id, full_name, email, mobile, role, is_active, created_at FROM users WHERE id = ?')

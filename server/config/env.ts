@@ -28,7 +28,10 @@ export const env = {
     'wedding-book-fallback-jwt-secret-please-configure-env-var',
   supabaseUrl: process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || '',
   supabaseAnonKey:
-    process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
+    process.env.SUPABASE_ANON_KEY ||
+    process.env.VITE_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.VITE_SUPABASE_ANON_KEY ||
+    '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
   geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   gmailUser: process.env.GMAIL_USER || process.env.SMTP_USER || '',

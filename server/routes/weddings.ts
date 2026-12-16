@@ -13,6 +13,7 @@ import { hydrateAndGetWeddings } from './auth.js';
 import {
   ensureUserInSupabase,
   hydrateWeddingDetails,
+  hydrateWeddingRow,
   invalidateWeddingHydration,
   syncUpdate,
   syncUpsert,
@@ -75,26 +76,74 @@ const weddingProfileSchema = z.object({
   subscriptionTier: z.enum(['starter', 'royal', 'heritage']).optional().default('royal'),
 });
 
-function buildSlug(groom: string, bride: string, customSlug?: string): string {
-  const base = (customSlug || `${groom}-${bride}`)
-    .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
-    .replace(/^-+|-+$/g, '')
-    .slice(0, 48) || 'celebration';
+async function buildSlug(groom: string, bride: string, customSlug?: string): Promise<string> {
+  const base =
+    (customSlug || `${groom}-${bride}`)
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-+|-+$/g, '')
+      .slice(0, 48) || 'celebration';
 
-  const existing = db.prepare('SELECT id FROM weddings WHERE slug = ?').get(base);
-  if (!existing) return base;
-  return `${base}-${crypto.randomBytes(2).toString('hex')}`;
+  const existsLocal = db.prepare('SELECT id FROM weddings WHERE slug = ?').get(base);
+  let existsRemote = false;
+  if (!existsLocal && isSupabaseConfigured && supabaseAdmin) {
+    const { data } = await supabaseAdmin
+      .from('weddings')
+      .select('id')
+      .eq('slug', base)
+      .maybeSingle();
+    existsRemote = Boolean(data?.id);
+  }
+  if (!existsLocal && !existsRemote) return base;
+
+  for (let i = 0; i < 5; i++) {
+    const candidate = `${base}-${crypto.randomBytes(2).toString('hex')}`;
+    const localHit = db.prepare('SELECT id FROM weddings WHERE slug = ?').get(candidate);
+    if (localHit) continue;
+    if (isSupabaseConfigured && supabaseAdmin) {
+      const { data } = await supabaseAdmin
+        .from('weddings')
+        .select('id')
+        .eq('slug', candidate)
+        .maybeSingle();
+      if (data?.id) continue;
+    }
+    return candidate;
+  }
+  return `${base}-${crypto.randomBytes(4).toString('hex')}`;
 }
 
-function nextWeddingCode(): string {
+async function nextWeddingCode(): Promise<string> {
   const year = new Date().getFullYear();
-  const row = db.prepare('SELECT COUNT(*) AS count FROM weddings').get() as { count: number };
-  const seq = String((row?.count ?? 0) + 1).padStart(4, '0');
-  const candidate = `WB-${year}-${seq}`;
-  const exists = db.prepare('SELECT id FROM weddings WHERE wedding_code = ?').get(candidate);
-  if (!exists) return candidate;
-  return `WB-${year}-${crypto.randomInt(1000, 9999)}`;
+  let totalCount = (
+    db.prepare('SELECT COUNT(*) AS count FROM weddings').get() as { count: number }
+  )?.count ?? 0;
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const { count } = await supabaseAdmin
+      .from('weddings')
+      .select('id', { count: 'exact', head: true });
+    if (typeof count === 'number' && count > totalCount) {
+      totalCount = count;
+    }
+  }
+
+  for (let offset = 1; offset <= 10; offset++) {
+    const seq = String(totalCount + offset).padStart(4, '0');
+    const candidate = `WB-${year}-${seq}`;
+    const existsLocal = db.prepare('SELECT id FROM weddings WHERE wedding_code = ?').get(candidate);
+    if (existsLocal) continue;
+    if (isSupabaseConfigured && supabaseAdmin) {
+      const { data } = await supabaseAdmin
+        .from('weddings')
+        .select('id')
+        .eq('wedding_code', candidate)
+        .maybeSingle();
+      if (data?.id) continue;
+    }
+    return candidate;
+  }
+  return `WB-${year}-${crypto.randomInt(10000, 99999)}`;
 }
 
 router.get('/', requireAuth, async (req: AuthedRequest, res) => {
@@ -145,8 +194,8 @@ router.post(
 
     const weddingId = generateId('wed');
     const canonicalOwnerId = await ensureUserInSupabase(req.user!);
-    const weddingCode = nextWeddingCode();
-    const slug = buildSlug(data.groomName, data.brideName, data.customSlug);
+    const weddingCode = await nextWeddingCode();
+    const slug = await buildSlug(data.groomName, data.brideName, data.customSlug);
     const coverPhotoUrl = await saveUploadedImage(qrFile, weddingId);
     const couplePhotoUrl = coupleFile ? await saveUploadedImage(coupleFile, weddingId) : null;
 
@@ -214,7 +263,7 @@ router.post(
       const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
 
       if (isSupabaseConfigured && supabaseAdmin) {
-        await syncUpsert('weddings', {
+        const wedSync = await syncUpsert('weddings', {
           id: weddingId,
           wedding_code: weddingCode,
           slug,
@@ -234,6 +283,13 @@ router.post(
           status: 'active',
           is_demo: false,
         });
+        if (!wedSync.ok) {
+          db.prepare('DELETE FROM weddings WHERE id = ?').run(weddingId);
+          res.status(500).json({
+            error: 'Could not save wedding profile to database. Please try again.',
+          });
+          return;
+        }
         await Promise.all([
           syncUpsert('wedding_members', {
             id: memberId,
@@ -297,11 +353,20 @@ router.put(
     }
 
     const weddingId = String(req.params.weddingId);
-    const existing = db
+    let existing = db
       .prepare('SELECT cover_photo_url, couple_photo_url FROM weddings WHERE id = ?')
       .get(weddingId) as
       | { cover_photo_url: string | null; couple_photo_url: string | null }
       | undefined;
+
+    if (!existing && isSupabaseConfigured && supabaseAdmin) {
+      await hydrateWeddingRow({ id: weddingId });
+      existing = db
+        .prepare('SELECT cover_photo_url, couple_photo_url FROM weddings WHERE id = ?')
+        .get(weddingId) as
+        | { cover_photo_url: string | null; couple_photo_url: string | null }
+        | undefined;
+    }
 
     if (!existing) {
       res.status(404).json({ error: 'Wedding not found' });
@@ -358,7 +423,7 @@ router.put(
     const wedding = db.prepare('SELECT * FROM weddings WHERE id = ?').get(weddingId);
 
     if (isSupabaseConfigured && supabaseAdmin) {
-      supabaseAdmin
+      const { error: updateErr } = await supabaseAdmin
         .from('weddings')
         .update({
           bride_name: data.brideName,
@@ -374,10 +439,13 @@ router.put(
           upi_note: data.upiNote || null,
           updated_at: new Date().toISOString(),
         })
-        .eq('id', weddingId)
-        .then(({ error }) => {
-          if (error) console.warn('Supabase wedding update warning:', error.message);
-        });
+        .eq('id', weddingId);
+      if (updateErr) {
+        console.warn('Supabase wedding update warning:', updateErr.message);
+        res.status(500).json({ error: 'Unable to update wedding profile in database. Please try again.' });
+        return;
+      }
+      invalidateWeddingHydration(weddingId);
     }
 
     res.json({ wedding });
