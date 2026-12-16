@@ -30,9 +30,7 @@ export const env = {
   supabaseAnonKey:
     process.env.SUPABASE_ANON_KEY || process.env.VITE_SUPABASE_PUBLISHABLE_KEY || '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-  razorpayKeyId: process.env.RAZORPAY_KEY_ID || '',
-  razorpayKeySecret: process.env.RAZORPAY_KEY_SECRET || '',
-  razorpayWebhookSecret: process.env.RAZORPAY_WEBHOOK_SECRET || '',
+  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
   gmailUser: process.env.GMAIL_USER || process.env.SMTP_USER || '',
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || '',
   smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',
@@ -49,6 +47,4 @@ export const isSupabaseConfigured = Boolean(
   env.supabaseUrl && env.supabaseServiceRoleKey
 );
 
-export const isRazorpayConfigured = Boolean(
-  env.razorpayKeyId && env.razorpayKeySecret
-);
+export const isGeminiConfigured = Boolean(env.geminiApiKey);

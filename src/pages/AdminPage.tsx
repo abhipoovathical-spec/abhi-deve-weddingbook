@@ -28,7 +28,7 @@ interface AdminOverview {
     subscriptionRevenueInr: number;
   };
   integrations: {
-    razorpay: string;
+    aiUpiOcr: string;
     supabase: string;
   };
 }
@@ -268,22 +268,22 @@ export const AdminPage: React.FC = () => {
             <div className="flex items-center gap-3">
               <Activity className="h-5 w-5 text-[#667765]" />
               <div>
-                <p className="text-sm font-bold text-[#34372F]">Razorpay Payment Integration</p>
+                <p className="text-sm font-bold text-[#34372F]">Direct UPI + AI OCR Verification</p>
                 <p className="text-xs text-[#77776F]">
-                  {overview.integrations.razorpay === 'live_configured'
-                    ? 'Live Razorpay Keys Configured & Active'
-                    : 'Test Verification Mode (Configure RAZORPAY_KEY_ID & SECRET in .env)'}
+                  {overview.integrations.aiUpiOcr === 'gemini_ocr_active'
+                    ? 'Gemini 2.5 Flash Receipt Verification Active (0% Fee Direct UPI)'
+                    : 'Set GEMINI_API_KEY in .env / Vercel to enable AI screenshot verification'}
                 </p>
               </div>
             </div>
             <span
               className={`rounded-full px-3 py-1 text-xs font-semibold ${
-                overview.integrations.razorpay === 'live_configured'
+                overview.integrations.aiUpiOcr === 'gemini_ocr_active'
                   ? 'bg-[#EEF1EC] text-[#667765]'
                   : 'bg-[#F1EEE5] text-[#777B55]'
               }`}
             >
-              {overview.integrations.razorpay === 'live_configured' ? 'Live' : 'Test Mode'}
+              {overview.integrations.aiUpiOcr === 'gemini_ocr_active' ? 'AI Active' : 'Key Missing'}
             </span>
           </div>
 

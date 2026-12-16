@@ -1,13 +1,13 @@
-import { Router, Request } from 'express';
+import { Router, RequestHandler } from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
-import Razorpay from 'razorpay';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
-import { env, isRazorpayConfigured, isSupabaseConfigured } from '../config/env.js';
+import { isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin } from '../services/supabase.js';
 import { uploadScreenshot } from '../middleware/upload.js';
 import { saveUploadedImage } from '../services/storage.js';
+import { verifyUpiScreenshotWithGemini } from '../services/upiOcr.js';
 import {
   hydratePaymentRecord,
   hydrateWeddingRow,
@@ -22,18 +22,57 @@ import {
 
 const router = Router();
 
-function getRazorpayClient(): Razorpay | null {
-  if (!isRazorpayConfigured) return null;
-  return new Razorpay({
-    key_id: env.razorpayKeyId,
-    key_secret: env.razorpayKeySecret,
+type WeddingPaymentRow = {
+  id: string;
+  wedding_code: string;
+  groom_name: string;
+  bride_name: string;
+  owner_user_id: string;
+  status: string;
+  upi_id: string | null;
+  upi_payee_name: string | null;
+  upi_note: string | null;
+};
+
+async function findActiveWeddingBySlug(slug: string): Promise<WeddingPaymentRow | undefined> {
+  let wedding = db
+    .prepare(
+      'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
+    )
+    .get(slug) as WeddingPaymentRow | undefined;
+
+  if (!wedding) {
+    await hydrateWeddingRow({ slug });
+    wedding = db
+      .prepare(
+        'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
+      )
+      .get(slug) as WeddingPaymentRow | undefined;
+  }
+  return wedding;
+}
+
+function buildDirectUpiUri(wedding: WeddingPaymentRow, amountVal: number, trRef?: string): string {
+  const payee = (wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`).trim();
+  const note = (wedding.upi_note || 'WeddingGift').trim();
+  const params = new URLSearchParams({
+    pa: wedding.upi_id!,
+    pn: payee,
+    am: amountVal.toFixed(2),
+    cu: 'INR',
+    tn: note,
   });
+  if (trRef) {
+    params.set('tr', trRef);
+  }
+  return `upi://pay?${params.toString()}`;
 }
 
 router.post('/direct-upi/initiate', async (req, res) => {
   const schema = z.object({
     slug: z.string().trim().min(1),
     fullName: z.string().trim().min(2, 'Full Name is required').max(120),
+    message: z.string().trim().max(500).optional().default(''),
     address: z.string().trim().max(250).optional().default(''),
     mobile: z.string().trim().max(20).optional().default(''),
     preferredLanguage: z.enum(['en', 'ml', 'hi']).optional().default('en'),
@@ -59,32 +98,7 @@ router.post('/direct-upi/initiate', async (req, res) => {
     return;
   }
 
-  type WeddingPaymentRow = {
-    id: string;
-    wedding_code: string;
-    groom_name: string;
-    bride_name: string;
-    status: string;
-    upi_id: string | null;
-    upi_payee_name: string | null;
-    upi_note: string | null;
-  };
-
-  let wedding = db
-    .prepare(
-      'SELECT id, wedding_code, groom_name, bride_name, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
-    )
-    .get(data.slug) as WeddingPaymentRow | undefined;
-
-  if (!wedding) {
-    await hydrateWeddingRow({ slug: data.slug });
-    wedding = db
-      .prepare(
-        'SELECT id, wedding_code, groom_name, bride_name, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
-      )
-      .get(data.slug) as WeddingPaymentRow | undefined;
-  }
-
+  const wedding = await findActiveWeddingBySlug(data.slug);
   if (!wedding || wedding.status !== 'active') {
     res.status(404).json({ error: 'Wedding not found or inactive.' });
     return;
@@ -97,39 +111,24 @@ router.post('/direct-upi/initiate', async (req, res) => {
     return;
   }
 
-  const buildDirectUpiUri = (trRef: string, amountVal: number) => {
-    const payee = (wedding!.upi_payee_name || `${wedding!.groom_name} & ${wedding!.bride_name}`).trim();
-    const note = (wedding!.upi_note || `Wedding Gift - ${wedding!.wedding_code}`).trim();
-    const params = new URLSearchParams({
-      pa: wedding!.upi_id!,
-      pn: payee,
-      tr: trRef,
-      tn: note,
-      am: amountVal.toFixed(2),
-      cu: 'INR',
-    });
-    // Strictly omit `mam` so exact amount is passed in `am`
-    return `upi://pay?${params.toString()}`;
-  };
-
-  // Prevent duplicate payment records using idempotencyKey
+  // Prevent duplicate pending records using idempotencyKey
   const existing = db
     .prepare('SELECT id, transaction_ref, amount, status, upi_id FROM payments WHERE idempotency_key = ?')
     .get(data.idempotencyKey) as
-    | { id: string; transaction_ref: string; amount: number; status: string; upi_id: string | null }
+    | { id: string; transaction_ref: string | null; amount: number; status: string; upi_id: string | null }
     | undefined;
 
   if (existing) {
     if (existing.status === 'verified') {
-      res.status(409).json({ error: 'This contribution has already been confirmed and recorded.' });
+      res.status(409).json({ error: 'This contribution has already been verified and recorded.' });
       return;
     }
-    const upiUri = buildDirectUpiUri(existing.transaction_ref, Number(existing.amount));
+    const upiUri = buildDirectUpiUri(wedding, Number(data.amount), existing.transaction_ref || undefined);
     const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 320, margin: 2 });
     res.json({
       paymentRecordId: existing.id,
       transactionRef: existing.transaction_ref,
-      amount: Number(existing.amount),
+      amount: Number(data.amount),
       upiId: wedding.upi_id,
       payeeName: wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`,
       upiUri,
@@ -142,7 +141,7 @@ router.post('/direct-upi/initiate', async (req, res) => {
   const guestId = generateId('guest');
   const giftId = generateId('gift');
   const paymentRecordId = generateId('pay');
-  const transactionRef = `WB${Date.now().toString(36).toUpperCase()}${crypto
+  const intentRef = `WB${Date.now().toString(36).toUpperCase()}${crypto
     .randomBytes(2)
     .toString('hex')
     .toUpperCase()}`;
@@ -160,9 +159,9 @@ router.post('/direct-upi/initiate', async (req, res) => {
   );
 
   db.prepare(`
-    INSERT INTO gifts (id, wedding_id, guest_id, gift_type, amount, status, is_demo)
-    VALUES (?, ?, ?, 'monetary', ?, 'pending', 0)
-  `).run(giftId, wedding.id, guestId, data.amount);
+    INSERT INTO gifts (id, wedding_id, guest_id, gift_type, gift_description, amount, status, is_demo)
+    VALUES (?, ?, ?, 'monetary', ?, ?, 'pending', 0)
+  `).run(giftId, wedding.id, guestId, data.message || null, data.amount);
 
   db.prepare(`
     INSERT INTO payments (
@@ -176,55 +175,54 @@ router.post('/direct-upi/initiate', async (req, res) => {
     giftId,
     data.amount,
     data.idempotencyKey,
-    transactionRef,
+    intentRef,
     wedding.upi_id
   );
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    await Promise.all([
-      syncUpsert('guests', {
-        id: guestId,
-        wedding_id: wedding.id,
-        full_name: data.fullName,
-        address: data.address || null,
-        mobile: data.mobile || null,
-        preferred_language: data.preferredLanguage,
-        is_demo: false,
-      }),
-      syncUpsert('gifts', {
-        id: giftId,
-        wedding_id: wedding.id,
-        guest_id: guestId,
-        gift_type: 'monetary',
-        amount: data.amount,
-        status: 'pending',
-        is_demo: false,
-      }),
-      syncUpsert('payments', {
-        id: paymentRecordId,
-        wedding_id: wedding.id,
-        guest_id: guestId,
-        gift_id: giftId,
-        amount: data.amount,
-        currency: 'INR',
-        idempotency_key: data.idempotencyKey,
-        transaction_ref: transactionRef,
-        upi_id: wedding.upi_id,
-        payment_method: 'upi',
-        provider_mode: 'direct_upi',
-        status: 'pending',
-        is_demo: false,
-      }),
-    ]);
+    await syncUpsert('guests', {
+      id: guestId,
+      wedding_id: wedding.id,
+      full_name: data.fullName,
+      address: data.address || null,
+      mobile: data.mobile || null,
+      preferred_language: data.preferredLanguage,
+      is_demo: false,
+    });
+    await syncUpsert('gifts', {
+      id: giftId,
+      wedding_id: wedding.id,
+      guest_id: guestId,
+      gift_type: 'monetary',
+      gift_description: data.message || null,
+      amount: data.amount,
+      status: 'pending',
+      is_demo: false,
+    });
+    await syncUpsert('payments', {
+      id: paymentRecordId,
+      wedding_id: wedding.id,
+      guest_id: guestId,
+      gift_id: giftId,
+      amount: data.amount,
+      currency: 'INR',
+      idempotency_key: data.idempotencyKey,
+      transaction_ref: intentRef,
+      upi_id: wedding.upi_id,
+      payment_method: 'upi',
+      provider_mode: 'direct_upi',
+      status: 'pending',
+      is_demo: false,
+    });
     invalidateWeddingHydration(wedding.id);
   }
 
-  const upiUri = buildDirectUpiUri(transactionRef, data.amount);
+  const upiUri = buildDirectUpiUri(wedding, data.amount, intentRef);
   const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 320, margin: 2 });
 
   res.status(201).json({
     paymentRecordId,
-    transactionRef,
+    transactionRef: intentRef,
     amount: data.amount,
     upiId: wedding.upi_id,
     payeeName: wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`,
@@ -233,6 +231,313 @@ router.post('/direct-upi/initiate', async (req, res) => {
     status: 'pending',
   });
 });
+
+async function isDuplicateVerifiedUtr(utrNumber: string, excludePaymentId?: string): Promise<boolean> {
+  const localMatch = db
+    .prepare(
+      `SELECT id FROM payments
+       WHERE LOWER(transaction_ref) = LOWER(?) AND status = 'verified' AND (? IS NULL OR id <> ?)`
+    )
+    .get(utrNumber, excludePaymentId || null, excludePaymentId || null) as { id: string } | undefined;
+
+  if (localMatch) return true;
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    let q = supabaseAdmin
+      .from('payments')
+      .select('id')
+      .ilike('transaction_ref', utrNumber)
+      .eq('status', 'verified');
+    if (excludePaymentId) {
+      q = q.neq('id', excludePaymentId);
+    }
+    const { data } = await q.maybeSingle();
+    if (data?.id) return true;
+  }
+
+  return false;
+}
+
+const verifyPaymentHandler: RequestHandler = async (req, res) => {
+  if (!req.file) {
+    res.status(400).json({ error: 'Please upload your UPI payment confirmation screenshot.' });
+    return;
+  }
+
+  const schema = z.object({
+    slug: z.string().trim().min(1, 'Wedding identifier is required'),
+    coupleUpiId: z.string().trim().max(120).optional().default(''),
+    fullName: z.string().trim().min(2, 'Full Name is required').max(120),
+    message: z.string().trim().max(500).optional().default(''),
+    address: z.string().trim().max(250).optional().default(''),
+    mobile: z.string().trim().max(20).optional().default(''),
+    preferredLanguage: z.enum(['en', 'ml', 'hi']).optional().default('en'),
+    typedAmount: z.string().optional().default(''),
+    paymentRecordId: z.string().trim().optional().default(''),
+    idempotencyKey: z.string().trim().max(120).optional().default(''),
+  });
+
+  const parsed = schema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verification payload' });
+    return;
+  }
+
+  const data = parsed.data;
+  const addrCheck = validatePlaceAuthenticity(data.address, 'Address / Place', false);
+  if (!addrCheck.ok) {
+    res.status(400).json({ error: addrCheck.error });
+    return;
+  }
+  const phoneCheck = validatePhoneAuthenticity(data.mobile, false);
+  if (!phoneCheck.ok) {
+    res.status(400).json({ error: phoneCheck.error });
+    return;
+  }
+
+  const wedding = await findActiveWeddingBySlug(data.slug);
+  if (!wedding || wedding.status !== 'active') {
+    res.status(404).json({ error: 'Wedding not found or inactive.' });
+    return;
+  }
+
+  const expectedUpi = (wedding.upi_id || data.coupleUpiId || '').trim();
+  const expectedPayee = (
+    wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`
+  ).trim();
+
+  if (!expectedUpi) {
+    res.status(400).json({
+      error: 'The couple has not configured a personal UPI ID yet.',
+    });
+    return;
+  }
+
+  let ocr;
+  try {
+    ocr = await verifyUpiScreenshotWithGemini({
+      imageBuffer: req.file.buffer,
+      mimeType: req.file.mimetype,
+      expectedUpiId: expectedUpi,
+      expectedPayeeName: expectedPayee,
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : 'AI receipt verification failed.';
+    const statusCode = msg.includes('GEMINI_API_KEY') ? 503 : 400;
+    res.status(statusCode).json({ error: msg });
+    return;
+  }
+
+  if (!ocr.isSuccess) {
+    res.status(400).json({
+      error:
+        'Screenshot does not show a completed/successful UPI payment. Pending, failed, or non-payment images cannot be verified.',
+    });
+    return;
+  }
+
+  if (!ocr.actualAmount || ocr.actualAmount <= 0 || !Number.isFinite(ocr.actualAmount)) {
+    res.status(400).json({
+      error: 'Could not extract a valid paid amount from the uploaded screenshot.',
+    });
+    return;
+  }
+
+  const cleanUtr = ocr.utrNumber.replace(/\s+/g, '').trim();
+  if (!cleanUtr || !/^[A-Za-z0-9]{8,40}$/.test(cleanUtr)) {
+    res.status(400).json({
+      error: 'Could not extract a valid UPI Ref / 12-digit UTR number from the screenshot.',
+    });
+    return;
+  }
+
+  // Hydrate existing pending record if provided
+  let existingPayment:
+    | { id: string; wedding_id: string; guest_id: string; gift_id: string; status: string }
+    | undefined;
+  if (data.paymentRecordId) {
+    existingPayment = db
+      .prepare('SELECT id, wedding_id, guest_id, gift_id, status FROM payments WHERE id = ?')
+      .get(data.paymentRecordId) as typeof existingPayment;
+    if (!existingPayment) {
+      await hydratePaymentRecord({ paymentId: data.paymentRecordId });
+      existingPayment = db
+        .prepare('SELECT id, wedding_id, guest_id, gift_id, status FROM payments WHERE id = ?')
+        .get(data.paymentRecordId) as typeof existingPayment;
+    }
+    if (existingPayment && existingPayment.wedding_id !== wedding.id) {
+      existingPayment = undefined;
+    }
+  }
+
+  // Block duplicate UTR numbers across the database
+  if (await isDuplicateVerifiedUtr(cleanUtr, existingPayment?.id)) {
+    res.status(409).json({
+      error: `Duplicate UTR detected (${cleanUtr}). This payment receipt has already been verified and recorded.`,
+    });
+    return;
+  }
+
+  const screenshotUrl = await saveUploadedImage(req.file, 'screenshots');
+  const verifiedAt = new Date().toISOString();
+  const actualAmount = ocr.actualAmount;
+  const rawPayloadObj = {
+    ocr,
+    typedAmount: data.typedAmount ? Number(data.typedAmount) || null : null,
+    expectedUpi,
+  };
+
+  let paymentId: string;
+  let giftId: string;
+  let guestId: string;
+
+  if (existingPayment) {
+    paymentId = existingPayment.id;
+    giftId = existingPayment.gift_id;
+    guestId = existingPayment.guest_id;
+
+    db.prepare(
+      `UPDATE guests
+       SET full_name = ?, address = ?, mobile = ?, preferred_language = ?
+       WHERE id = ?`
+    ).run(data.fullName, data.address || null, data.mobile || null, data.preferredLanguage, guestId);
+
+    db.prepare(
+      `UPDATE gifts
+       SET amount = ?, gift_description = COALESCE(?, gift_description), status = 'verified'
+       WHERE id = ?`
+    ).run(actualAmount, data.message || null, giftId);
+
+    db.prepare(
+      `UPDATE payments
+       SET amount = ?, transaction_ref = ?, upi_id = ?, provider_mode = 'ai_ocr_upi',
+           supporting_screenshot_url = ?, status = 'verified', verified_at = ?, raw_payload = ?
+       WHERE id = ?`
+    ).run(
+      actualAmount,
+      cleanUtr,
+      expectedUpi,
+      screenshotUrl,
+      verifiedAt,
+      JSON.stringify(rawPayloadObj),
+      paymentId
+    );
+  } else {
+    guestId = generateId('guest');
+    giftId = generateId('gift');
+    paymentId = generateId('pay');
+    const idemKey = data.idempotencyKey || `ocr_${cleanUtr}_${crypto.randomBytes(4).toString('hex')}`;
+
+    db.prepare(
+      `INSERT INTO guests (id, wedding_id, full_name, address, mobile, preferred_language, is_demo)
+       VALUES (?, ?, ?, ?, ?, ?, 0)`
+    ).run(guestId, wedding.id, data.fullName, data.address || null, data.mobile || null, data.preferredLanguage);
+
+    db.prepare(
+      `INSERT INTO gifts (id, wedding_id, guest_id, gift_type, gift_description, amount, status, is_demo)
+       VALUES (?, ?, ?, 'monetary', ?, ?, 'verified', 0)`
+    ).run(giftId, wedding.id, guestId, data.message || null, actualAmount);
+
+    db.prepare(
+      `INSERT INTO payments (
+         id, wedding_id, guest_id, gift_id, amount, currency, idempotency_key,
+         transaction_ref, upi_id, payment_method, provider_mode, supporting_screenshot_url,
+         status, verified_at, raw_payload, is_demo
+       ) VALUES (?, ?, ?, ?, ?, 'INR', ?, ?, ?, 'upi', 'ai_ocr_upi', ?, 'verified', ?, ?, 0)`
+    ).run(
+      paymentId,
+      wedding.id,
+      guestId,
+      giftId,
+      actualAmount,
+      idemKey,
+      cleanUtr,
+      expectedUpi,
+      screenshotUrl,
+      verifiedAt,
+      JSON.stringify(rawPayloadObj)
+    );
+  }
+
+  const notifId = generateId('notif');
+  const notifTitle = 'UPI Blessing Verified (AI OCR)';
+  const notifMsg = `${data.fullName} contributed ₹${actualAmount.toLocaleString('en-IN')} directly to ${expectedUpi} (UTR: ${cleanUtr}).`;
+  db.prepare(
+    `INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
+     VALUES (?, ?, ?, ?, ?, 'payment')`
+  ).run(notifId, wedding.id, wedding.owner_user_id, notifTitle, notifMsg);
+
+  if (isSupabaseConfigured && supabaseAdmin) {
+    await syncUpsert('guests', {
+      id: guestId,
+      wedding_id: wedding.id,
+      full_name: data.fullName,
+      address: data.address || null,
+      mobile: data.mobile || null,
+      preferred_language: data.preferredLanguage,
+      is_demo: false,
+    });
+    await syncUpsert('gifts', {
+      id: giftId,
+      wedding_id: wedding.id,
+      guest_id: guestId,
+      gift_type: 'monetary',
+      gift_description: data.message || null,
+      amount: actualAmount,
+      status: 'verified',
+      is_demo: false,
+    });
+    await Promise.all([
+      syncUpsert('payments', {
+        id: paymentId,
+        wedding_id: wedding.id,
+        guest_id: guestId,
+        gift_id: giftId,
+        amount: actualAmount,
+        currency: 'INR',
+        idempotency_key:
+          data.idempotencyKey || `ocr_${cleanUtr}_${paymentId.slice(0, 8)}`,
+        transaction_ref: cleanUtr,
+        upi_id: expectedUpi,
+        payment_method: 'upi',
+        provider_mode: 'ai_ocr_upi',
+        supporting_screenshot_url: screenshotUrl,
+        status: 'verified',
+        verified_at: verifiedAt,
+        raw_payload: rawPayloadObj,
+        is_demo: false,
+      }),
+      syncUpsert('notifications', {
+        id: notifId,
+        wedding_id: wedding.id,
+        user_id: wedding.owner_user_id,
+        title: notifTitle,
+        message: notifMsg,
+        type: 'payment',
+        is_read: false,
+      }),
+    ]);
+    invalidateWeddingHydration(wedding.id);
+  }
+
+  res.json({
+    verified: true,
+    status: 'VERIFIED',
+    actualAmount,
+    utrNumber: cleanUtr,
+    receiverUpiOrName: ocr.receiverUpiOrName,
+    paymentId,
+    screenshotUrl,
+    message: `₹${actualAmount.toLocaleString('en-IN')} verified via AI OCR (UTR: ${cleanUtr}) and saved to the Wedding Book!`,
+  });
+};
+
+export const verifyPaymentMiddlewares: RequestHandler[] = [
+  uploadScreenshot.single('screenshot'),
+  verifyPaymentHandler,
+];
+
+router.post('/verify-payment', ...verifyPaymentMiddlewares);
 
 router.post('/direct-upi/mark-unverified', async (req, res) => {
   const schema = z.object({
@@ -246,17 +551,17 @@ router.post('/direct-upi/mark-unverified', async (req, res) => {
   }
 
   let payment = db
-    .prepare('SELECT id, gift_id, status, transaction_ref FROM payments WHERE id = ?')
+    .prepare('SELECT id, gift_id, wedding_id, status, transaction_ref FROM payments WHERE id = ?')
     .get(parsed.data.paymentRecordId) as
-    | { id: string; gift_id: string; status: string; transaction_ref: string | null }
+    | { id: string; gift_id: string; wedding_id: string; status: string; transaction_ref: string | null }
     | undefined;
 
   if (!payment) {
     await hydratePaymentRecord({ paymentId: parsed.data.paymentRecordId });
     payment = db
-      .prepare('SELECT id, gift_id, status, transaction_ref FROM payments WHERE id = ?')
+      .prepare('SELECT id, gift_id, wedding_id, status, transaction_ref FROM payments WHERE id = ?')
       .get(parsed.data.paymentRecordId) as
-      | { id: string; gift_id: string; status: string; transaction_ref: string | null }
+      | { id: string; gift_id: string; wedding_id: string; status: string; transaction_ref: string | null }
       | undefined;
   }
 
@@ -277,13 +582,11 @@ router.post('/direct-upi/mark-unverified', async (req, res) => {
   );
   db.prepare("UPDATE gifts SET status = 'unverified' WHERE id = ?").run(payment.gift_id);
 
-  if (isSupabaseConfigured && supabaseAdmin) {
-    await supabaseAdmin
-      .from('payments')
-      .update({ status: 'unverified', transaction_ref: finalRef })
-      .eq('id', payment.id);
-    await supabaseAdmin.from('gifts').update({ status: 'unverified' }).eq('id', payment.gift_id);
-  }
+  await Promise.all([
+    syncUpdate('payments', { status: 'unverified', transaction_ref: finalRef }, { id: payment.id }),
+    syncUpdate('gifts', { status: 'unverified' }, { id: payment.gift_id }),
+  ]);
+  invalidateWeddingHydration(payment.wedding_id);
 
   res.json({
     status: 'unverified',
@@ -291,477 +594,6 @@ router.post('/direct-upi/mark-unverified', async (req, res) => {
     message:
       'Recorded as UNVERIFIED. The couple will confirm receipt from their bank/UPI statement.',
   });
-});
-
-router.post('/create-order', async (req, res) => {
-  const schema = z.object({
-    slug: z.string().trim().min(1),
-    fullName: z.string().trim().min(2, 'Full Name is required').max(120),
-    address: z.string().trim().max(250).optional().default(''),
-    mobile: z.string().trim().max(20).optional().default(''),
-    preferredLanguage: z.enum(['en', 'ml', 'hi']).optional().default('en'),
-    amount: z.number().min(1, 'Minimum contribution is ₹1').max(500000),
-    idempotencyKey: z.string().trim().min(8).max(120),
-  });
-
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid contribution request' });
-    return;
-  }
-
-  const data = parsed.data;
-  const addrCheck = validatePlaceAuthenticity(data.address, 'Address / Place', false);
-  if (!addrCheck.ok) {
-    res.status(400).json({ error: addrCheck.error });
-    return;
-  }
-  const phoneCheck = validatePhoneAuthenticity(data.mobile, false);
-  if (!phoneCheck.ok) {
-    res.status(400).json({ error: phoneCheck.error });
-    return;
-  }
-  let wedding = db
-    .prepare('SELECT id, wedding_code, groom_name, bride_name, status, upi_id FROM weddings WHERE slug = ?')
-    .get(data.slug) as
-    | {
-        id: string;
-        wedding_code: string;
-        groom_name: string;
-        bride_name: string;
-        status: string;
-        upi_id: string | null;
-      }
-    | undefined;
-
-  if (!wedding) {
-    await hydrateWeddingRow({ slug: data.slug });
-    wedding = db
-      .prepare('SELECT id, wedding_code, groom_name, bride_name, status, upi_id FROM weddings WHERE slug = ?')
-      .get(data.slug) as
-      | {
-          id: string;
-          wedding_code: string;
-          groom_name: string;
-          bride_name: string;
-          status: string;
-          upi_id: string | null;
-        }
-      | undefined;
-  }
-
-  if (!wedding || wedding.status !== 'active') {
-    res.status(404).json({ error: 'Wedding not found or inactive.' });
-    return;
-  }
-
-  // Prevent duplicate payment submissions using idempotency key
-  const existingOrder = db
-    .prepare('SELECT id, razorpay_order_id, status, provider_mode, amount FROM payments WHERE idempotency_key = ?')
-    .get(data.idempotencyKey) as
-    | {
-        id: string;
-        razorpay_order_id: string;
-        status: string;
-        provider_mode: string;
-        amount: number;
-      }
-    | undefined;
-
-  if (existingOrder) {
-    if (existingOrder.status === 'verified') {
-      res.status(409).json({ error: 'This contribution has already been verified and recorded.' });
-      return;
-    }
-    res.json({
-      paymentRecordId: existingOrder.id,
-      orderId: existingOrder.razorpay_order_id,
-      amountPaise: Math.round(existingOrder.amount * 100),
-      currency: 'INR',
-      mode: existingOrder.provider_mode,
-      razorpayKeyId: isRazorpayConfigured ? env.razorpayKeyId : null,
-      weddingTitle: `${wedding.groom_name} & ${wedding.bride_name}`,
-    });
-    return;
-  }
-
-  const amountPaise = Math.round(data.amount * 100);
-  const razorpay = getRazorpayClient();
-
-  let orderId = '';
-  let providerMode: 'razorpay_live' | 'test_simulation' = 'test_simulation';
-
-  if (razorpay) {
-    try {
-      const rzpOrder = await razorpay.orders.create({
-        amount: amountPaise,
-        currency: 'INR',
-        receipt: `wb_${wedding.wedding_code}_${Date.now()}`,
-        notes: {
-          wedding_id: wedding.id,
-          guest_name: data.fullName,
-        },
-      });
-      orderId = rzpOrder.id;
-      providerMode = 'razorpay_live';
-    } catch (err) {
-      res.status(502).json({
-        error: 'Unable to initialize Razorpay order. Please check Razorpay credentials.',
-        details: err instanceof Error ? err.message : 'Gateway error',
-      });
-      return;
-    }
-  } else {
-    // Transparent unconfigured-credentials test order (never masquerades as real bank settlement)
-    orderId = `order_sim_${crypto.randomBytes(8).toString('hex')}`;
-    providerMode = 'test_simulation';
-  }
-
-  const guestId = generateId('guest');
-  const giftId = generateId('gift');
-  const paymentRecordId = generateId('pay');
-
-  db.prepare(`
-    INSERT INTO guests (id, wedding_id, full_name, address, mobile, preferred_language, is_demo)
-    VALUES (?, ?, ?, ?, ?, ?, 0)
-  `).run(
-    guestId,
-    wedding.id,
-    data.fullName,
-    data.address || null,
-    data.mobile || null,
-    data.preferredLanguage
-  );
-
-  db.prepare(`
-    INSERT INTO gifts (id, wedding_id, guest_id, gift_type, amount, status, is_demo)
-    VALUES (?, ?, ?, 'monetary', ?, 'pending', 0)
-  `).run(giftId, wedding.id, guestId, data.amount);
-
-  db.prepare(`
-    INSERT INTO payments (
-      id, wedding_id, guest_id, gift_id, amount, currency, idempotency_key,
-      razorpay_order_id, payment_method, provider_mode, status, is_demo
-    ) VALUES (?, ?, ?, ?, ?, 'INR', ?, ?, 'upi', ?, 'created', 0)
-  `).run(paymentRecordId, wedding.id, guestId, giftId, data.amount, data.idempotencyKey, orderId, providerMode);
-
-  await Promise.all([
-    syncUpsert('guests', {
-      id: guestId,
-      wedding_id: wedding.id,
-      full_name: data.fullName,
-      address: data.address || null,
-      mobile: data.mobile || null,
-      preferred_language: data.preferredLanguage,
-      is_demo: false,
-    }),
-    syncUpsert('gifts', {
-      id: giftId,
-      wedding_id: wedding.id,
-      guest_id: guestId,
-      gift_type: 'monetary',
-      amount: data.amount,
-      status: 'pending',
-      is_demo: false,
-    }),
-    syncUpsert('payments', {
-      id: paymentRecordId,
-      wedding_id: wedding.id,
-      guest_id: guestId,
-      gift_id: giftId,
-      amount: data.amount,
-      currency: 'INR',
-      idempotency_key: data.idempotencyKey,
-      razorpay_order_id: orderId,
-      payment_method: 'upi',
-      provider_mode: providerMode,
-      status: 'created',
-      is_demo: false,
-    }),
-  ]);
-  invalidateWeddingHydration(wedding.id);
-
-  res.status(201).json({
-    paymentRecordId,
-    orderId,
-    amountPaise,
-    currency: 'INR',
-    mode: providerMode,
-    razorpayKeyId: isRazorpayConfigured ? env.razorpayKeyId : null,
-    weddingTitle: `${wedding.groom_name} & ${wedding.bride_name}`,
-    upiHint: wedding.upi_id || null,
-  });
-});
-
-router.post('/verify', uploadScreenshot.single('screenshot'), async (req, res) => {
-  const schema = z.object({
-    orderId: z.string().trim().min(5),
-    paymentId: z.string().trim().min(5),
-    signature: z.string().trim().optional().default(''),
-    transactionRef: z.string().trim().max(120).optional().default(''),
-    upiApp: z.string().trim().max(60).optional().default('UPI'),
-  });
-
-  const parsed = schema.safeParse(req.body);
-  if (!parsed.success) {
-    res.status(400).json({ error: parsed.error.issues[0]?.message || 'Invalid verification payload' });
-    return;
-  }
-
-  const { orderId, paymentId, signature, transactionRef, upiApp } = parsed.data;
-  const fetchLocalPayment = () =>
-    db
-      .prepare(
-        `SELECT p.*, w.owner_user_id, g.full_name AS guest_name
-         FROM payments p
-         JOIN weddings w ON w.id = p.wedding_id
-         JOIN guests g ON g.id = p.guest_id
-         WHERE p.razorpay_order_id = ?`
-      )
-      .get(orderId) as
-      | {
-          id: string;
-          wedding_id: string;
-          guest_id: string;
-          gift_id: string;
-          amount: number;
-          status: string;
-          provider_mode: 'razorpay_live' | 'test_simulation';
-          owner_user_id: string;
-          guest_name: string;
-        }
-      | undefined;
-
-  let payment = fetchLocalPayment();
-  if (!payment) {
-    await hydratePaymentRecord({ orderId });
-    payment = fetchLocalPayment();
-  }
-
-  if (!payment) {
-    res.status(404).json({ error: 'Payment order not found.' });
-    return;
-  }
-
-  if (payment.status === 'verified') {
-    res.json({
-      verified: true,
-      alreadyVerified: true,
-      paymentId,
-      amount: payment.amount,
-    });
-    return;
-  }
-
-  // Server-side signature verification
-  if (payment.provider_mode === 'razorpay_live') {
-    if (!isRazorpayConfigured || !signature) {
-      res.status(400).json({ error: 'Missing Razorpay signature for live payment verification.' });
-      return;
-    }
-
-    const expectedSignature = crypto
-      .createHmac('sha256', env.razorpayKeySecret)
-      .update(`${orderId}|${paymentId}`)
-      .digest('hex');
-
-    if (expectedSignature !== signature) {
-      db.prepare("UPDATE payments SET status = 'failed' WHERE id = ?").run(payment.id);
-      db.prepare("UPDATE gifts SET status = 'failed' WHERE id = ?").run(payment.gift_id);
-      await Promise.all([
-        syncUpdate('payments', { status: 'failed' }, { id: payment.id }),
-        syncUpdate('gifts', { status: 'failed' }, { id: payment.gift_id }),
-      ]);
-      res.status(400).json({ error: 'Payment signature verification failed. Contribution was not marked verified.' });
-      return;
-    }
-
-    // Double-check payment capture state via Razorpay API
-    try {
-      const rzp = getRazorpayClient()!;
-      const fetched = await rzp.payments.fetch(paymentId);
-      if (fetched.status !== 'captured' && fetched.status !== 'authorized') {
-        res.status(400).json({ error: `Payment status on Razorpay is "${fetched.status}", not captured.` });
-        return;
-      }
-    } catch (err) {
-      res.status(502).json({
-        error: 'Could not confirm payment with Razorpay API.',
-        details: err instanceof Error ? err.message : 'Verification error',
-      });
-      return;
-    }
-  } else {
-    // Test simulation mode ONLY allowed when Razorpay credentials are not configured in .env
-    if (isRazorpayConfigured) {
-      res.status(403).json({ error: 'Test simulation cannot verify when live Razorpay mode is enabled.' });
-      return;
-    }
-    if (!orderId.startsWith('order_sim_') || !paymentId.startsWith('pay_sim_')) {
-      res.status(400).json({ error: 'Invalid test verification identifiers.' });
-      return;
-    }
-  }
-
-  const screenshotUrl = req.file ? await saveUploadedImage(req.file, 'screenshots') : null;
-  const resolvedRef = transactionRef || `UPI-${upiApp.toUpperCase()}-${Date.now().toString().slice(-8)}`;
-  const verifiedAt = new Date().toISOString();
-
-  db.prepare(`
-    UPDATE payments
-    SET razorpay_payment_id = ?, razorpay_signature = ?, transaction_ref = ?,
-        supporting_screenshot_url = COALESCE(?, supporting_screenshot_url),
-        status = 'verified', verified_at = ?
-    WHERE id = ?
-  `).run(paymentId, signature || 'test_sim_hmac', resolvedRef, screenshotUrl, verifiedAt, payment.id);
-
-  db.prepare("UPDATE gifts SET status = 'verified' WHERE id = ?").run(payment.gift_id);
-
-  const notifId = generateId('notif');
-  const notifTitle = 'UPI Contribution Verified';
-  const notifMsg = `${payment.guest_name} contributed ₹${payment.amount.toLocaleString('en-IN')} (${payment.provider_mode === 'test_simulation' ? 'Test Verification Mode' : 'Razorpay Verified'}).`;
-  db.prepare(`
-    INSERT INTO notifications (id, wedding_id, user_id, title, message, type)
-    VALUES (?, ?, ?, ?, ?, 'payment')
-  `).run(notifId, payment.wedding_id, payment.owner_user_id, notifTitle, notifMsg);
-
-  await Promise.all([
-    syncUpdate(
-      'payments',
-      {
-        razorpay_payment_id: paymentId,
-        razorpay_signature: signature || 'test_sim_hmac',
-        transaction_ref: resolvedRef,
-        ...(screenshotUrl ? { supporting_screenshot_url: screenshotUrl } : {}),
-        status: 'verified',
-        verified_at: verifiedAt,
-      },
-      { id: payment.id }
-    ),
-    syncUpdate('gifts', { status: 'verified' }, { id: payment.gift_id }),
-    syncUpsert('notifications', {
-      id: notifId,
-      wedding_id: payment.wedding_id,
-      user_id: payment.owner_user_id,
-      title: notifTitle,
-      message: notifMsg,
-      type: 'payment',
-      is_read: false,
-    }),
-  ]);
-  invalidateWeddingHydration(payment.wedding_id);
-
-  res.json({
-    verified: true,
-    mode: payment.provider_mode,
-    paymentId,
-    transactionRef: resolvedRef,
-    amount: payment.amount,
-    message:
-      payment.provider_mode === 'test_simulation'
-        ? 'Contribution recorded in Test Verification Mode (configure Razorpay keys in .env for live UPI settlements).'
-        : 'Your UPI contribution has been verified and recorded in the Wedding Book!',
-  });
-});
-
-// Razorpay Webhook Endpoint (validates X-Razorpay-Signature against raw request body)
-export interface RawBodyRequest extends Request {
-  rawBody?: Buffer;
-}
-
-router.post('/webhook', async (req: RawBodyRequest, res) => {
-  const signature = req.headers['x-razorpay-signature'];
-  const secret = env.razorpayWebhookSecret || env.razorpayKeySecret;
-
-  if (!secret || typeof signature !== 'string' || !req.rawBody) {
-    res.status(400).json({ error: 'Webhook secret or signature missing.' });
-    return;
-  }
-
-  const expected = crypto
-    .createHmac('sha256', secret)
-    .update(req.rawBody)
-    .digest('hex');
-
-  if (expected !== signature) {
-    res.status(401).json({ error: 'Invalid webhook signature.' });
-    return;
-  }
-
-  const event = req.body as {
-    event?: string;
-    payload?: {
-      payment?: {
-        entity?: {
-          id?: string;
-          order_id?: string;
-          acquirer_data?: { rrn?: string; upi_transaction_id?: string };
-        };
-      };
-    };
-  };
-
-  const entity = event.payload?.payment?.entity;
-  if (!entity?.order_id) {
-    res.json({ received: true });
-    return;
-  }
-
-  let paymentRow = db
-    .prepare('SELECT id, gift_id, wedding_id FROM payments WHERE razorpay_order_id = ?')
-    .get(entity.order_id) as { id: string; gift_id: string; wedding_id: string } | undefined;
-
-  if (!paymentRow) {
-    await hydratePaymentRecord({ orderId: entity.order_id });
-    paymentRow = db
-      .prepare('SELECT id, gift_id, wedding_id FROM payments WHERE razorpay_order_id = ?')
-      .get(entity.order_id) as { id: string; gift_id: string; wedding_id: string } | undefined;
-  }
-
-  if (paymentRow) {
-    if (event.event === 'payment.captured') {
-      const ref = entity.acquirer_data?.upi_transaction_id || entity.acquirer_data?.rrn || entity.id || '';
-      const verifiedAt = new Date().toISOString();
-      db.prepare(`
-        UPDATE payments
-        SET razorpay_payment_id = COALESCE(razorpay_payment_id, ?),
-            transaction_ref = COALESCE(transaction_ref, ?),
-            status = 'verified',
-            verified_at = COALESCE(verified_at, ?),
-            raw_payload = ?
-        WHERE id = ?
-      `).run(entity.id ?? null, ref, verifiedAt, JSON.stringify(event), paymentRow.id);
-      db.prepare("UPDATE gifts SET status = 'verified' WHERE id = ?").run(paymentRow.gift_id);
-      await Promise.all([
-        syncUpdate(
-          'payments',
-          {
-            ...(entity.id ? { razorpay_payment_id: entity.id } : {}),
-            ...(ref ? { transaction_ref: ref } : {}),
-            status: 'verified',
-            verified_at: verifiedAt,
-            raw_payload: event,
-          },
-          { id: paymentRow.id }
-        ),
-        syncUpdate('gifts', { status: 'verified' }, { id: paymentRow.gift_id }),
-      ]);
-      invalidateWeddingHydration(paymentRow.wedding_id);
-    } else if (event.event === 'payment.failed') {
-      db.prepare("UPDATE payments SET status = 'failed', raw_payload = ? WHERE id = ?").run(
-        JSON.stringify(event),
-        paymentRow.id
-      );
-      db.prepare("UPDATE gifts SET status = 'failed' WHERE id = ?").run(paymentRow.gift_id);
-      await Promise.all([
-        syncUpdate('payments', { status: 'failed', raw_payload: event }, { id: paymentRow.id }),
-        syncUpdate('gifts', { status: 'failed' }, { id: paymentRow.gift_id }),
-      ]);
-      invalidateWeddingHydration(paymentRow.wedding_id);
-    }
-  }
-
-  res.json({ received: true });
 });
 
 export default router;

@@ -493,7 +493,7 @@ export async function hydrateWeddingDetails(weddingId: string, force = false): P
           p.transaction_ref || null,
           p.upi_id || null,
           p.payment_method || 'upi',
-          p.provider_mode || 'razorpay_live',
+          p.provider_mode || 'direct_upi',
           p.supporting_screenshot_url || null,
           p.status,
           p.verified_at || null,
@@ -633,7 +633,7 @@ export async function hydrateAdminTables(): Promise<void> {
          ON CONFLICT(id) DO UPDATE SET status = excluded.status`
       );
       for (const p of payments) {
-        stmt.run(p.id, p.wedding_id, p.guest_id, p.gift_id, p.amount, p.currency || 'INR', p.idempotency_key, p.provider_mode || 'razorpay_live', p.status, p.is_demo ? 1 : 0, p.created_at || null);
+        stmt.run(p.id, p.wedding_id, p.guest_id, p.gift_id, p.amount, p.currency || 'INR', p.idempotency_key, p.provider_mode || 'direct_upi', p.status, p.is_demo ? 1 : 0, p.created_at || null);
       }
     }
   } finally {
@@ -797,7 +797,7 @@ export async function syncLocalSqliteToSupabase(): Promise<void> {
         transaction_ref: p.transaction_ref || null,
         upi_id: p.upi_id || null,
         payment_method: p.payment_method || 'upi',
-        provider_mode: p.provider_mode || 'razorpay_live',
+        provider_mode: p.provider_mode || 'direct_upi',
         supporting_screenshot_url: p.supporting_screenshot_url || null,
         status: p.status,
         verified_at: p.verified_at || null,

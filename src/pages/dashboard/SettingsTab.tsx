@@ -168,23 +168,28 @@ export const SettingsTab: React.FC = () => {
             className="w-full rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm"
           />
 
-          <div className="grid gap-3 sm:grid-cols-2">
-            <input
-              type="text"
-              disabled={!canEdit}
-              value={form.upiId}
-              onChange={(e) => setForm({ ...form, upiId: e.target.value })}
-              placeholder="UPI ID (e.g., couple@okaxis)"
-              className="rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm"
-            />
-            <input
-              type="text"
-              disabled={!canEdit}
-              value={form.upiPayeeName}
-              onChange={(e) => setForm({ ...form, upiPayeeName: e.target.value })}
-              placeholder="UPI Payee Name"
-              className="rounded-xl border border-[#E4DFD2] bg-[#F8F6EF] px-3.5 py-2.5 text-sm"
-            />
+          <div className="rounded-2xl border border-[#E4DFD2] bg-[#F8F6EF] p-3.5">
+            <p className="mb-2 text-xs font-semibold text-[#34372F]">
+              0%-Fee Personal UPI Details (Direct to Your Bank)
+            </p>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={form.upiId}
+                onChange={(e) => setForm({ ...form, upiId: e.target.value })}
+                placeholder="Personal UPI ID (e.g., name@paytm, name@okicici)"
+                className="rounded-xl border border-[#E4DFD2] bg-white px-3.5 py-2.5 text-sm"
+              />
+              <input
+                type="text"
+                disabled={!canEdit}
+                value={form.upiPayeeName}
+                onChange={(e) => setForm({ ...form, upiPayeeName: e.target.value })}
+                placeholder="UPI Payee Name"
+                className="rounded-xl border border-[#E4DFD2] bg-white px-3.5 py-2.5 text-sm"
+              />
+            </div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2">

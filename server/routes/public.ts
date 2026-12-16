@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
-import { isRazorpayConfigured } from '../config/env.js';
+import { isGeminiConfigured } from '../config/env.js';
 import { uploadGiftPhotos } from '../middleware/upload.js';
 import { saveUploadedImage } from '../services/storage.js';
 import {
@@ -74,8 +74,8 @@ router.get('/weddings/:slug', async (req, res) => {
   res.json({
     wedding,
     paymentConfig: {
-      razorpayConfigured: isRazorpayConfigured,
-      mode: isRazorpayConfigured ? 'razorpay_live' : 'test_simulation',
+      aiOcrConfigured: isGeminiConfigured,
+      mode: 'direct_upi_ai',
       suggestedAmounts: [501, 1001, 2001, 5001],
     },
   });

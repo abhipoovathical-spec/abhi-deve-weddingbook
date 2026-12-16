@@ -159,7 +159,7 @@ export const HeroVisualShowcase: React.FC = () => {
                     The Blessings Ledger
                   </h2>
                   <p className="mt-1 text-xs text-[#77776F]">
-                    Every rupee verified server-side via Razorpay UPI &amp; paired with gift photos.
+                    Every rupee paid directly to your UPI ID &amp; verified via AI OCR + gift photos.
                   </p>
                 </div>
 

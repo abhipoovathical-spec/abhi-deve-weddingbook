@@ -33,8 +33,8 @@ const faqs = [
     a: 'No! Guests simply scan your Wedding QR code with their phone camera or Google Lens. It opens directly in their mobile browser and takes under 30 seconds.',
   },
   {
-    q: 'How are UPI payments verified? Do you accept screenshots as proof?',
-    a: 'Every UPI payment is processed through Razorpay and verified server-side using cryptographic signature checks and Razorpay webhooks. We never rely solely on screenshots or frontend responses — optional screenshots are stored only as supporting evidence when needed.',
+    q: 'How do guests pay via UPI, and is there any gateway fee?',
+    a: 'There is 0% gateway or platform commission. Guests pay directly to your personal UPI ID (Paytm, Google Pay, PhonePe) via dynamic UPI intent/QR, then upload their payment screenshot. Our Gemini AI OCR verifies the exact paid amount, status, and unique 12-digit UTR number.',
   },
   {
     q: 'Can elderly relatives or guests in Kerala use it easily in Malayalam?',
@@ -241,8 +241,8 @@ export const HomePage: React.FC = () => {
               },
               {
                 icon: ShieldCheck,
-                title: 'Verified UPI Payments',
-                desc: 'Razorpay UPI checkout with server-side signature & webhook verification so confirmed totals are always 100% accurate.',
+                title: '0%-Fee Direct UPI + AI OCR',
+                desc: 'Guests pay straight into your personal UPI ID with zero commission, verified automatically via AI receipt OCR & unique UTR checks.',
               },
               {
                 icon: Camera,
@@ -351,7 +351,7 @@ export const HomePage: React.FC = () => {
                     <li>• Clean guest directory in English, Malayalam &amp; Hindi</li>
                     <li>• High-res photographs attached to every physical gift</li>
                     <li>• Instant QR scan &amp; UPI payment from guest’s seat</li>
-                    <li>• Verified Razorpay totals + 1-click PDF/Excel export</li>
+                    <li>• AI-verified Direct UPI totals + 1-click PDF/Excel export</li>
                   </ul>
                 </div>
               </LuxuryReveal>
@@ -394,7 +394,7 @@ export const HomePage: React.FC = () => {
                 subtitle: 'Most popular for Indian & Kerala weddings',
                 features: [
                   'Unlimited guests, gifts & photos',
-                  'Razorpay UPI server-verified contributions',
+                  '0%-fee Direct UPI + AI OCR verified contributions',
                   'Printable Reception QR Poster PDF',
                   'English, Malayalam & Hindi guest view',
                   'Family member access (Viewer & Admin)',
@@ -410,7 +410,7 @@ export const HomePage: React.FC = () => {
                   'Everything in Royal Wedding',
                   'Dedicated wedding concierge support',
                   'Custom slug & multi-event QR posters',
-                  'Priority Razorpay onboarding assistance',
+                  'Priority UPI & wedding setup assistance',
                   'Lifetime cloud archive guarantee',
                 ],
                 featured: false,

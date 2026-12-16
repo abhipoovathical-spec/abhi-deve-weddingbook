@@ -94,7 +94,7 @@ export const OverviewTab: React.FC = () => {
       label: 'Total Verified Payments',
       value: data.stats.totalVerifiedPayments,
       icon: ShieldCheck,
-      sub: 'Server-verified UPI transactions',
+      sub: 'AI-OCR & Direct UPI verified',
     },
   ];
 

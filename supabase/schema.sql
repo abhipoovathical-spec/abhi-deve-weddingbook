@@ -90,7 +90,7 @@ CREATE TABLE IF NOT EXISTS public.gifts (
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 6. PAYMENTS (Server-verified Razorpay & Direct UPI transactions)
+-- 6. PAYMENTS (0%-Fee Direct UPI + AI OCR Verified transactions)
 CREATE TABLE IF NOT EXISTS public.payments (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   wedding_id UUID NOT NULL REFERENCES public.weddings(id) ON DELETE CASCADE,
@@ -105,7 +105,7 @@ CREATE TABLE IF NOT EXISTS public.payments (
   transaction_ref TEXT,
   upi_id TEXT,
   payment_method TEXT DEFAULT 'upi',
-  provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
+  provider_mode TEXT NOT NULL DEFAULT 'direct_upi' CHECK (provider_mode IN ('direct_upi', 'ai_ocr_upi', 'razorpay_live', 'test_simulation')),
   supporting_screenshot_url TEXT,
   status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
   verified_at TIMESTAMPTZ,
@@ -205,6 +205,7 @@ CREATE INDEX IF NOT EXISTS idx_guests_wedding ON public.guests(wedding_id);
 CREATE INDEX IF NOT EXISTS idx_gifts_wedding ON public.gifts(wedding_id);
 CREATE INDEX IF NOT EXISTS idx_gifts_guest ON public.gifts(guest_id);
 CREATE INDEX IF NOT EXISTS idx_payments_wedding_status ON public.payments(wedding_id, status);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_unique_verified_utr ON public.payments(LOWER(transaction_ref)) WHERE transaction_ref IS NOT NULL AND transaction_ref <> '' AND status = 'verified';
 CREATE INDEX IF NOT EXISTS idx_payments_guest ON public.payments(guest_id);
 CREATE INDEX IF NOT EXISTS idx_payments_gift ON public.payments(gift_id);
 CREATE INDEX IF NOT EXISTS idx_gift_photos_wedding ON public.gift_photos(wedding_id);

@@ -272,15 +272,16 @@ export const SetupPage: React.FC = () => {
             <div className="rounded-2xl border border-[#E4DFD2] bg-[#F1EEE5] p-5">
               <h3 className="font-display flex items-center gap-2 text-lg font-bold text-[#34372F]">
                 <IndianRupee className="h-4 w-4 text-[#667765]" />
-                UPI Payment Configuration
+                0%-Fee Direct Personal UPI Setup
               </h3>
               <p className="mt-1 text-xs text-[#77776F]">
-                Used for Razorpay UPI payment notes &amp; guest confirmation display.
+                Enter your personal UPI ID (e.g., name@paytm, name@okicici). 100% of guest blessings go
+                directly into your bank account with zero gateway fees.
               </p>
               <div className="mt-4 grid gap-4 sm:grid-cols-3">
                 <input
                   type="text"
-                  placeholder="UPI ID (e.g., rahulpriya@okaxis)"
+                  placeholder="Personal UPI ID (e.g., name@paytm)"
                   value={form.upiId}
                   onChange={(e) => setForm({ ...form, upiId: e.target.value })}
                   className="rounded-xl border border-[#E4DFD2] bg-white px-3.5 py-2.5 text-sm outline-none focus:border-[#899889]"

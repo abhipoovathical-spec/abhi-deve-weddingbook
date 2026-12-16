@@ -12,6 +12,7 @@ interface MonetaryContribution {
   transaction_ref: string | null;
   upi_id?: string | null;
   provider_mode: string;
+  supporting_screenshot_url?: string | null;
   status: string;
   verified_at: string | null;
   created_at: string;
@@ -19,7 +20,7 @@ interface MonetaryContribution {
 }
 
 function formatStatusLabel(status: string): string {
-  if (status === 'verified') return 'SUCCESS';
+  if (status === 'verified') return 'VERIFIED';
   return status.toUpperCase();
 }
 
@@ -74,12 +75,12 @@ export const MonetaryTab: React.FC = () => {
             ₹{Number(confirmedTotal).toLocaleString('en-IN')}
           </p>
           <p className="mt-1 text-xs text-[#F1EEE5]/85">
-            Only server-verified Razorpay / UPI transactions are counted in this total.
+            Only AI-OCR or couple-verified Direct UPI transactions are counted in this total.
           </p>
         </div>
         <div className="inline-flex items-center gap-2 rounded-2xl border border-white/25 bg-white/10 px-4 py-2.5 text-xs font-medium text-[#F8F6EF] backdrop-blur-sm">
           <ShieldCheck className="h-4 w-4 text-[#C5AD82]" />
-          Webhook &amp; HMAC Protected
+          0%-Fee Direct UPI • AI Verified
         </div>
       </div>
 
@@ -103,8 +104,19 @@ export const MonetaryTab: React.FC = () => {
                 </span>
               </div>
               <p className="mt-1 break-all font-mono text-[11px] text-[#77776F]">
-                ID: {r.razorpay_payment_id || 'Pending'} • Ref: {r.transaction_ref || '—'}
+                UTR / Ref: {r.transaction_ref || r.razorpay_payment_id || 'Pending'}
+                {r.upi_id ? ` • To: ${r.upi_id}` : ''}
               </p>
+              {r.supporting_screenshot_url && (
+                <a
+                  href={r.supporting_screenshot_url}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="mt-1 inline-block text-[11px] font-semibold text-[#667765] underline"
+                >
+                  View Receipt Screenshot
+                </a>
+              )}
               <div className="mt-2.5 flex items-center justify-between text-xs">
                 <span className="text-[#77776F]">
                   {(r.verified_at || r.created_at).slice(0, 10)}
@@ -156,8 +168,8 @@ export const MonetaryTab: React.FC = () => {
               <tr>
                 <th className="px-5 py-3.5">Guest Name</th>
                 <th className="px-5 py-3.5">Contribution Amount</th>
-                <th className="px-5 py-3.5">Payment ID</th>
-                <th className="px-5 py-3.5">Transaction Reference</th>
+                <th className="px-5 py-3.5">UPI / Mode</th>
+                <th className="px-5 py-3.5">UTR / Reference</th>
                 <th className="px-5 py-3.5">Payment Date</th>
                 <th className="px-5 py-3.5">Status</th>
               </tr>
@@ -189,11 +201,21 @@ export const MonetaryTab: React.FC = () => {
                     <td className="px-5 py-3.5 font-bold text-[#667765]">
                       ₹{Number(r.amount).toLocaleString('en-IN')}
                     </td>
-                    <td className="px-5 py-3.5 font-mono text-xs text-[#77776F]">
-                      {r.razorpay_payment_id || 'Pending'}
+                    <td className="px-5 py-3.5 text-xs text-[#77776F]">
+                      <span className="font-mono">{r.upi_id || 'Direct UPI'}</span>
+                      {r.supporting_screenshot_url && (
+                        <a
+                          href={r.supporting_screenshot_url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="ml-2 font-semibold text-[#667765] underline"
+                        >
+                          Receipt
+                        </a>
+                      )}
                     </td>
                     <td className="px-5 py-3.5 font-mono text-xs text-[#77776F]">
-                      {r.transaction_ref || '—'}
+                      {r.transaction_ref || r.razorpay_payment_id || '—'}
                     </td>
                     <td className="px-5 py-3.5 text-xs text-[#77776F]">
                       {(r.verified_at || r.created_at).slice(0, 10)}

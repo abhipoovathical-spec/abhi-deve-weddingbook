@@ -12,7 +12,7 @@ import { ensureSupabaseAdminSeed } from './services/supabaseSeed.js';
 import authRoutes from './routes/auth.js';
 import weddingRoutes from './routes/weddings.js';
 import publicRoutes from './routes/public.js';
-import paymentRoutes, { RawBodyRequest } from './routes/payments.js';
+import paymentRoutes, { verifyPaymentMiddlewares } from './routes/payments.js';
 import dashboardRoutes from './routes/dashboard.js';
 import reportRoutes from './routes/reports.js';
 import adminRoutes from './routes/admin.js';
@@ -64,17 +64,7 @@ app.use(
 );
 app.use(cookieParser());
 
-// Capture raw body for Razorpay webhook signature validation
-app.use(
-  express.json({
-    limit: '2mb',
-    verify: (req, _res, buf) => {
-      if ((req as Request).originalUrl.startsWith('/api/payments/webhook')) {
-        (req as RawBodyRequest).rawBody = buf;
-      }
-    },
-  })
-);
+app.use(express.json({ limit: '2mb' }));
 app.use(express.urlencoded({ extended: true }));
 
 const authLimiter = rateLimit({
@@ -107,6 +97,7 @@ app.use('/api/auth', authLimiter, authRoutes);
 app.use('/api/weddings', weddingRoutes);
 app.use('/api/public', publicSubmitLimiter, publicRoutes);
 app.use('/api/payments', publicSubmitLimiter, paymentRoutes);
+app.post('/api/verify-payment', publicSubmitLimiter, ...verifyPaymentMiddlewares);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/admin', adminRoutes);

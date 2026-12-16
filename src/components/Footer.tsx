@@ -199,8 +199,8 @@ export const Footer: React.FC = () => {
                       without unrestricted access to private guest data.
                     </p>
                     <p>
-                      We never store UPI PINs, bank passwords, or card numbers. Monetary payments are
-                      processed and verified server-side via Razorpay APIs and signed webhooks.
+                      We never store UPI PINs, bank passwords, or card numbers. Monetary gifts go
+                      directly to the couple&apos;s personal UPI ID with server-side AI UTR verification.
                     </p>
                   </div>
                 </div>
@@ -217,9 +217,8 @@ export const Footer: React.FC = () => {
                       configuration before distributing their Wedding QR code.
                     </p>
                     <p>
-                      All verified monetary contributions are confirmed solely through server-side
-                      Razorpay verification. Screenshots uploaded by guests serve only as optional
-                      supporting evidence.
+                      All verified monetary contributions are confirmed through AI OCR UTR verification
+                      or direct couple confirmation against their bank/UPI statement.
                     </p>
                     <p>
                       For assistance or account inquiries, contact developer ABHINAND at{' '}

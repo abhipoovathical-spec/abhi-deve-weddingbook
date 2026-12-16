@@ -2,7 +2,7 @@ import { Router } from 'express';
 import bcrypt from 'bcryptjs';
 import { z } from 'zod';
 import { db, generateId } from '../db/database.js';
-import { isRazorpayConfigured, isSupabaseConfigured } from '../config/env.js';
+import { isGeminiConfigured, isSupabaseConfigured } from '../config/env.js';
 import {
   SUPER_ADMIN_EMAIL,
   isSuperAdminUser,
@@ -52,7 +52,7 @@ router.get('/overview', async (req: AuthedRequest, res) => {
     totals,
     isSuperAdmin: isSuperAdminUser(req.user),
     integrations: {
-      razorpay: isRazorpayConfigured ? 'live_configured' : 'test_simulation_unconfigured',
+      aiUpiOcr: isGeminiConfigured ? 'gemini_ocr_active' : 'gemini_key_missing',
       supabase: isSupabaseConfigured ? 'connected' : 'local_sqlite_active',
     },
   });

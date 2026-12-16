@@ -157,7 +157,7 @@ router.get('/:weddingId/monetary.xlsx', requireAuth, requireWeddingAccess('viewe
       String(r.mobile || '-'),
       String(r.address || '-'),
       Number(r.amount || 0),
-      String(r.razorpay_payment_id || '-'),
+      String(r.transaction_ref || r.razorpay_payment_id || '-'),
       String(r.transaction_ref || '-'),
       String(r.status || '').toUpperCase(),
       String(r.provider_mode || ''),
@@ -240,7 +240,7 @@ router.get('/:weddingId/monetary.pdf', requireAuth, requireWeddingAccess('viewer
       45
     );
     doc.fillColor('#5D5555').font('Helvetica').fontSize(9.5).text(
-      `Payment ID: ${r.razorpay_payment_id || '-'}   |   Ref: ${r.transaction_ref || '-'}   |   Date: ${String(r.verified_at || r.created_at || '').slice(0, 10)}`,
+      `UPI Ref / UTR: ${r.transaction_ref || r.razorpay_payment_id || '-'}   |   Date: ${String(r.verified_at || r.created_at || '').slice(0, 10)}`,
       45
     );
     doc.moveTo(45, doc.y + 5).lineTo(doc.page.width - 45, doc.y + 5).strokeColor('#EDE6D6').stroke();
@@ -376,7 +376,7 @@ router.get('/:weddingId/wedding-gift-book.pdf', requireAuth, requireWeddingAcces
       45
     );
     doc.fillColor('#5D5555').font('Helvetica').fontSize(9.5).text(
-      `Address: ${r.address || '-'}  |  Payment: ${r.razorpay_payment_id || '-'}  |  Ref: ${r.transaction_ref || '-'}`,
+      `Address: ${r.address || '-'}  |  UTR / Ref: ${r.transaction_ref || r.razorpay_payment_id || '-'}`,
       45
     );
     doc.moveTo(45, doc.y + 5).lineTo(doc.page.width - 45, doc.y + 5).strokeColor('#EDE6D6').stroke();

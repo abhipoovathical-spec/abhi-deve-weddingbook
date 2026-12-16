@@ -211,7 +211,7 @@ export function initSchemaAndAdmin(): void {
       transaction_ref TEXT,
       upi_id TEXT,
       payment_method TEXT DEFAULT 'upi',
-      provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
+      provider_mode TEXT NOT NULL DEFAULT 'direct_upi' CHECK (provider_mode IN ('direct_upi', 'ai_ocr_upi', 'razorpay_live', 'test_simulation')),
       supporting_screenshot_url TEXT,
       status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
       verified_at TEXT,
@@ -308,6 +308,7 @@ export function initSchemaAndAdmin(): void {
     CREATE INDEX IF NOT EXISTS idx_guests_wedding ON guests(wedding_id);
     CREATE INDEX IF NOT EXISTS idx_gifts_wedding ON gifts(wedding_id);
     CREATE INDEX IF NOT EXISTS idx_payments_wedding_status ON payments(wedding_id, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_unique_verified_utr ON payments(LOWER(transaction_ref)) WHERE transaction_ref IS NOT NULL AND transaction_ref <> '' AND status = 'verified';
     CREATE INDEX IF NOT EXISTS idx_gift_photos_wedding ON gift_photos(wedding_id);
     CREATE INDEX IF NOT EXISTS idx_wedding_cards_slug ON wedding_cards(slug);
     CREATE INDEX IF NOT EXISTS idx_wedding_cards_user ON wedding_cards(user_id);
@@ -324,7 +325,7 @@ export function initSchemaAndAdmin(): void {
     const paySqlRow = db
       .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'payments'")
       .get() as { sql?: string } | undefined;
-    if (paySqlRow?.sql && (!paySqlRow.sql.includes('direct_upi') || !paySqlRow.sql.includes('unverified'))) {
+    if (paySqlRow?.sql && (!paySqlRow.sql.includes('ai_ocr_upi') || !paySqlRow.sql.includes('unverified'))) {
       db.exec(`
         PRAGMA foreign_keys = OFF;
         CREATE TABLE payments_new (
@@ -341,7 +342,7 @@ export function initSchemaAndAdmin(): void {
           transaction_ref TEXT,
           upi_id TEXT,
           payment_method TEXT DEFAULT 'upi',
-          provider_mode TEXT NOT NULL DEFAULT 'razorpay_live' CHECK (provider_mode IN ('razorpay_live', 'test_simulation', 'direct_upi')),
+          provider_mode TEXT NOT NULL DEFAULT 'direct_upi' CHECK (provider_mode IN ('direct_upi', 'ai_ocr_upi', 'razorpay_live', 'test_simulation')),
           supporting_screenshot_url TEXT,
           status TEXT NOT NULL DEFAULT 'created' CHECK (status IN ('created', 'pending', 'unverified', 'verified', 'failed', 'refunded')),
           verified_at TEXT,
@@ -354,6 +355,7 @@ export function initSchemaAndAdmin(): void {
         DROP TABLE payments;
         ALTER TABLE payments_new RENAME TO payments;
         CREATE INDEX IF NOT EXISTS idx_payments_wedding_status ON payments(wedding_id, status);
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_payments_unique_verified_utr ON payments(LOWER(transaction_ref)) WHERE transaction_ref IS NOT NULL AND transaction_ref <> '' AND status = 'verified';
         PRAGMA foreign_keys = ON;
       `);
     }

@@ -271,13 +271,16 @@ export const GuestsTab: React.FC = () => {
                   <p>
                     <strong>Amount:</strong> ₹{Number(selected.gift_amount || 0).toLocaleString('en-IN')}
                   </p>
+                  {selected.gift_description && (
+                    <p>
+                      <strong>Message:</strong> {selected.gift_description}
+                    </p>
+                  )}
                   <p>
-                    <strong>Payment ID:</strong>{' '}
-                    <span className="font-mono text-xs">{selected.razorpay_payment_id || '—'}</span>
-                  </p>
-                  <p>
-                    <strong>Transaction Ref:</strong>{' '}
-                    <span className="font-mono text-xs">{selected.transaction_ref || '—'}</span>
+                    <strong>UTR / Transaction Ref:</strong>{' '}
+                    <span className="font-mono text-xs">
+                      {selected.transaction_ref || selected.razorpay_payment_id || '—'}
+                    </span>
                   </p>
                 </>
               ) : (
