@@ -7,13 +7,13 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Gift,
+  Heart,
   IndianRupee,
   LayoutDashboard,
   LogOut,
   Menu,
   QrCode,
   Settings,
-  Sparkles,
   Users,
   X,
 } from 'lucide-react';
@@ -27,7 +27,7 @@ const navItems = [
   { to: '/dashboard/physical', label: 'Physical Gifts', icon: Gift },
   { to: '/dashboard/photos', label: 'Gift Photographs', icon: Camera },
   { to: '/dashboard/qr', label: 'Wedding QR Code', icon: QrCode },
-  { to: '/dashboard/cards', label: 'Wedding Cards', icon: Sparkles },
+  { to: '/dashboard/cards', label: 'Wedding Cards', icon: Heart },
   { to: '/dashboard/reports', label: 'Reports & Downloads', icon: FileSpreadsheet },
   { to: '/dashboard/settings', label: 'Wedding Settings', icon: Settings },
 ];

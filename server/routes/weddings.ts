@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, Request } from 'express';
 import crypto from 'node:crypto';
 import QRCode from 'qrcode';
 import PDFDocument from 'pdfkit';
@@ -24,6 +24,42 @@ import {
 } from '../utils/validators.js';
 
 const router = Router();
+
+function resolvePublicOrigin(req: Request): string {
+  const queryOrigin = typeof req.query.origin === 'string' ? req.query.origin.trim() : '';
+  if (queryOrigin && /^https?:\/\//i.test(queryOrigin) && !queryOrigin.includes('localhost')) {
+    return queryOrigin.replace(/\/$/, '');
+  }
+  const envPublicUrl = (process.env.VITE_PUBLIC_SITE_URL || process.env.PUBLIC_SITE_URL || '').trim();
+  if (envPublicUrl && /^https?:\/\//i.test(envPublicUrl) && !envPublicUrl.includes('localhost')) {
+    return envPublicUrl.replace(/\/$/, '');
+  }
+  const headerOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  if (headerOrigin && /^https?:\/\//i.test(headerOrigin) && !headerOrigin.includes('localhost')) {
+    return headerOrigin.replace(/\/$/, '');
+  }
+  const forwardedHost = (req.headers['x-forwarded-host'] as string | undefined)?.split(',')[0]?.trim();
+  const host = forwardedHost || req.headers.host;
+  if (host && !host.startsWith('localhost') && !host.startsWith('127.0.0.1')) {
+    const proto =
+      (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() || 'https';
+    return `${proto}://${host}`;
+  }
+  if (queryOrigin && /^https?:\/\//i.test(queryOrigin)) {
+    return queryOrigin.replace(/\/$/, '');
+  }
+  if (headerOrigin && /^https?:\/\//i.test(headerOrigin)) {
+    return headerOrigin.replace(/\/$/, '');
+  }
+  if (host) {
+    const proto =
+      (req.headers['x-forwarded-proto'] as string | undefined)?.split(',')[0]?.trim() ||
+      req.protocol ||
+      'http';
+    return `${proto}://${host}`;
+  }
+  return env.appUrl.replace(/\/$/, '');
+}
 
 const weddingProfileSchema = z.object({
   brideName: z.string().trim().min(2).max(80),
@@ -70,6 +106,7 @@ router.post(
   '/',
   requireAuth,
   uploadWeddingPhotos.fields([
+    { name: 'qrCode', maxCount: 1 },
     { name: 'coverPhoto', maxCount: 1 },
     { name: 'couplePhoto', maxCount: 1 },
   ]),
@@ -98,15 +135,20 @@ router.post(
     }
     data.upiId = upiCheck.normalized;
     const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
-    const coverFile = files.coverPhoto?.[0];
+    const qrFile = files.qrCode?.[0] || files.coverPhoto?.[0];
     const coupleFile = files.couplePhoto?.[0];
+
+    if (!qrFile) {
+      res.status(400).json({ error: 'Please upload your QR code image (mandatory).' });
+      return;
+    }
 
     const weddingId = generateId('wed');
     const canonicalOwnerId = await ensureUserInSupabase(req.user!);
     const weddingCode = nextWeddingCode();
     const slug = buildSlug(data.groomName, data.brideName, data.customSlug);
-    const coverPhotoUrl = coverFile ? await saveUploadedImage(coverFile, 'weddings') : null;
-    const couplePhotoUrl = coupleFile ? await saveUploadedImage(coupleFile, 'weddings') : null;
+    const coverPhotoUrl = await saveUploadedImage(qrFile, weddingId);
+    const couplePhotoUrl = coupleFile ? await saveUploadedImage(coupleFile, weddingId) : null;
 
     db.exec('PRAGMA foreign_keys = OFF;');
     try {
@@ -143,7 +185,7 @@ router.post(
 
       const qrId = generateId('qr');
       const qrToken = crypto.randomBytes(12).toString('hex');
-      const targetUrl = `${env.appUrl}/w/${slug}`;
+      const targetUrl = `${resolvePublicOrigin(req)}/w/${slug}`;
       db.prepare(`
         INSERT INTO qr_codes (id, wedding_id, qr_token, target_url, version, scan_count, is_active)
         VALUES (?, ?, ?, ?, 1, 0, 1)
@@ -243,6 +285,7 @@ router.put(
   requireAuth,
   requireWeddingAccess('admin'),
   uploadWeddingPhotos.fields([
+    { name: 'qrCode', maxCount: 1 },
     { name: 'coverPhoto', maxCount: 1 },
     { name: 'couplePhoto', maxCount: 1 },
   ]),
@@ -266,11 +309,12 @@ router.put(
     }
 
     const files = (req.files || {}) as Record<string, Express.Multer.File[]>;
-    const coverPhotoUrl = files.coverPhoto?.[0]
-      ? await saveUploadedImage(files.coverPhoto[0], 'weddings')
+    const qrFile = files.qrCode?.[0] || files.coverPhoto?.[0];
+    const coverPhotoUrl = qrFile
+      ? await saveUploadedImage(qrFile, weddingId)
       : existing.cover_photo_url;
     const couplePhotoUrl = files.couplePhoto?.[0]
-      ? await saveUploadedImage(files.couplePhoto[0], 'weddings')
+      ? await saveUploadedImage(files.couplePhoto[0], weddingId)
       : existing.couple_photo_url;
 
     const data = parsed.data;
@@ -367,7 +411,7 @@ router.get('/:weddingId/qr', requireAuth, requireWeddingAccess('viewer'), async 
     | { id: string; qr_token: string; target_url: string; version: number; scan_count: number }
     | undefined;
 
-  const origin = req.headers.origin || env.appUrl;
+  const origin = resolvePublicOrigin(req);
   const publicUrl = `${origin}/w/${wedding.slug}`;
 
   if (!qr) {
@@ -420,7 +464,7 @@ router.post('/:weddingId/qr/regenerate', requireAuth, requireWeddingAccess('admi
 
   const newVersion = (latest?.max_ver ?? 0) + 1;
   const newToken = crypto.randomBytes(12).toString('hex');
-  const origin = req.headers.origin || env.appUrl;
+  const origin = resolvePublicOrigin(req);
   const publicUrl = `${origin}/w/${wedding.slug}`;
 
   const newQrId = generateId('qr');
@@ -469,7 +513,7 @@ router.get('/:weddingId/qr/png', requireAuth, requireWeddingAccess('viewer'), as
     .prepare('SELECT qr_token FROM qr_codes WHERE wedding_id = ? AND is_active = 1 ORDER BY version DESC LIMIT 1')
     .get(wedding.id) as { qr_token: string } | undefined;
 
-  const origin = req.headers.origin || env.appUrl;
+  const origin = resolvePublicOrigin(req);
   const url = `${origin}/w/${wedding.slug}${qr ? `?qr=${qr.qr_token}` : ''}`;
   const buffer = await QRCode.toBuffer(url, {
     width: 1000,
@@ -507,7 +551,7 @@ router.get('/:weddingId/qr/poster-pdf', requireAuth, requireWeddingAccess('viewe
     .prepare('SELECT qr_token FROM qr_codes WHERE wedding_id = ? AND is_active = 1 ORDER BY version DESC LIMIT 1')
     .get(wedding.id) as { qr_token: string } | undefined;
 
-  const origin = req.headers.origin || env.appUrl;
+  const origin = resolvePublicOrigin(req);
   const publicUrl = `${origin}/w/${wedding.slug}`;
   const qrBuffer = await QRCode.toBuffer(`${publicUrl}${qr ? `?qr=${qr.qr_token}` : ''}`, {
     width: 650,

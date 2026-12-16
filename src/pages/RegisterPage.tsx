@@ -41,16 +41,23 @@ export const RegisterPage: React.FC = () => {
     }
     setLoading(true);
     try {
+      const cleanedForm = {
+        ...form,
+        brideName: form.brideName.trim(),
+        groomName: form.groomName.trim(),
+        email: form.email.trim().toLowerCase(),
+        mobile: form.mobile.trim(),
+      };
       await apiFetch('/api/public/verify-contact', {
         method: 'POST',
-        body: JSON.stringify({ email: form.email, mobile: form.mobile }),
+        body: JSON.stringify({ email: cleanedForm.email, mobile: cleanedForm.mobile }),
       });
       const reg = await apiFetch<{
         token?: string;
         supabaseSession?: { access_token: string; refresh_token: string } | null;
       }>('/api/auth/register', {
         method: 'POST',
-        body: JSON.stringify(form),
+        body: JSON.stringify(cleanedForm),
       });
       if (reg.token) setAuthToken(reg.token);
       if (supabase && reg.supabaseSession?.access_token && reg.supabaseSession?.refresh_token) {

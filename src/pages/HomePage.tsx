@@ -10,6 +10,7 @@ import {
   Check,
   ChevronDown,
   FileSpreadsheet,
+  Heart,
   HeartHandshake,
   IndianRupee,
   Lock,
@@ -17,7 +18,6 @@ import {
   QrCode,
   Share2,
   ShieldCheck,
-  Sparkles,
   UserPlus,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -81,7 +81,7 @@ export const HomePage: React.FC = () => {
           <div className="grid items-center gap-10 lg:grid-cols-12">
             <LuxuryReveal className="lg:col-span-6">
               <span className="inline-flex items-center gap-1.5 rounded-full border border-[#C5AD82] bg-[#F8F6EF] px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#667765]">
-                <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+                <Heart className="h-3.5 w-3.5 text-[#C5AD82]" strokeWidth={1.75} />
                 New Feature • Animated Wedding Invitations
               </span>
               <h2 className="font-display fluid-section-title mt-4 font-semibold text-[#34372F]">
@@ -152,7 +152,7 @@ export const HomePage: React.FC = () => {
         <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 2xl:max-w-[1440px] min-[2400px]:max-w-[1680px]">
           <LuxuryReveal className="mx-auto max-w-2xl text-center">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-[#E4DFD2] bg-white px-4 py-1 text-[11px] font-semibold uppercase tracking-[0.22em] text-[#667765]">
-              <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+              <Heart className="h-3.5 w-3.5 text-[#C5AD82]" strokeWidth={1.75} />
               Simple 4-Step Flow
             </span>
             <h2 className="font-display mt-4 text-4xl font-semibold text-[#34372F] sm:text-5xl">
@@ -170,19 +170,19 @@ export const HomePage: React.FC = () => {
                 step: '01',
                 icon: UserPlus,
                 title: 'Create Your Wedding Profile',
-                desc: 'Add couple names, wedding date, venue, photo, welcome message, and UPI details to receive your unique Wedding ID.',
+                desc: 'Add couple names, wedding date, venue, photo, and welcome message to generate your unique Wedding ID.',
               },
               {
                 step: '02',
                 icon: QrCode,
-                title: 'Generate Your Unique QR Code',
-                desc: 'Download your high-resolution QR PNG or printable welcome standee PDF poster to place at the reception entrance or share on WhatsApp.',
+                title: 'Upload Your UPI QR Code',
+                desc: 'Upload your personal GPay, PhonePe, or Paytm payment QR code and generate your shareable event QR link or printable standee.',
               },
               {
                 step: '03',
                 icon: IndianRupee,
-                title: 'Guests Scan & Submit Gifts',
-                desc: 'Guests scan the QR, contribute via UPI (GPay, PhonePe, Paytm) or register physical gifts with photographs — no login needed.',
+                title: 'Guests Scan, Pay & Submit',
+                desc: 'Guests scan the event QR, enter their gift amount, pay directly via your uploaded UPI scanner, and log physical gifts with photos — no login needed.',
               },
               {
                 step: '04',

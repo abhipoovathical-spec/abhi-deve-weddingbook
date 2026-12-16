@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Calendar, Camera, CheckCircle2, IndianRupee, MapPin, Sparkles } from 'lucide-react';
+import { Calendar, Camera, CheckCircle2, Heart, IndianRupee, MapPin, QrCode } from 'lucide-react';
 import { useAuth, Wedding } from '../context/AuthContext';
 import { Navbar } from '../components/Navbar';
 import { apiFetch } from '../lib/api';
@@ -24,7 +24,8 @@ export const SetupPage: React.FC = () => {
     upiNote: '',
     subscriptionTier: 'royal' as 'starter' | 'royal' | 'heritage',
   });
-  const [coverPhoto, setCoverPhoto] = useState<File | null>(null);
+  const [qrCodeFile, setQrCodeFile] = useState<File | null>(null);
+  const [qrCodePreview, setQrCodePreview] = useState<string>('');
   const [couplePhoto, setCouplePhoto] = useState<File | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
@@ -58,6 +59,10 @@ export const SetupPage: React.FC = () => {
       setError(cityErr);
       return;
     }
+    if (!qrCodeFile) {
+      setError('Please upload your QR code image (mandatory).');
+      return;
+    }
     setSubmitting(true);
 
     try {
@@ -72,10 +77,8 @@ export const SetupPage: React.FC = () => {
       fd.append('upiPayeeName', form.upiPayeeName);
       fd.append('upiNote', form.upiNote);
       fd.append('subscriptionTier', form.subscriptionTier);
-      if (coverPhoto) {
-        const compressedCover = await compressImageFile(coverPhoto);
-        fd.append('coverPhoto', compressedCover);
-      }
+      const compressedQr = await compressImageFile(qrCodeFile);
+      fd.append('qrCode', compressedQr);
       if (couplePhoto) {
         const compressedCouple = await compressImageFile(couplePhoto);
         fd.append('couplePhoto', compressedCouple);
@@ -148,7 +151,7 @@ export const SetupPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E4DFD2] pb-6">
             <div>
               <span className="inline-flex items-center gap-1.5 rounded-full bg-[#EEF1EC] px-3 py-1 text-xs font-semibold text-[#667765]">
-                <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+                <Heart className="h-3.5 w-3.5 text-[#C5AD82]" strokeWidth={1.75} />
                 Wedding Profile Setup
               </span>
               <h1 className="font-cormorant mt-2 text-3xl font-semibold text-[#34372F] sm:text-4xl">
@@ -242,19 +245,7 @@ export const SetupPage: React.FC = () => {
               />
             </div>
 
-            <div className="grid gap-4 sm:grid-cols-2">
-              <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#E4DFD2] bg-[#F8F6EF] p-5 text-center transition hover:border-[#899889]">
-                <Camera className="h-6 w-6 text-[#667765]" />
-                <span className="mt-2 text-xs font-semibold text-[#34372F]">
-                  {coverPhoto ? coverPhoto.name : 'Upload Wedding Cover Photo (Optional)'}
-                </span>
-                <input
-                  type="file"
-                  accept="image/jpeg,image/png,image/webp"
-                  className="hidden"
-                  onChange={(e) => setCoverPhoto(e.target.files?.[0] || null)}
-                />
-              </label>
+            <div>
               <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#E4DFD2] bg-[#F8F6EF] p-5 text-center transition hover:border-[#899889]">
                 <Camera className="h-6 w-6 text-[#667765]" />
                 <span className="mt-2 text-xs font-semibold text-[#34372F]">
@@ -272,11 +263,10 @@ export const SetupPage: React.FC = () => {
             <div className="rounded-2xl border border-[#E4DFD2] bg-[#F1EEE5] p-5">
               <h3 className="font-display flex items-center gap-2 text-lg font-bold text-[#34372F]">
                 <IndianRupee className="h-4 w-4 text-[#667765]" />
-                0%-Fee Direct Personal UPI Setup
+                UPI Payment Configuration
               </h3>
               <p className="mt-1 text-xs text-[#77776F]">
-                Enter your personal UPI ID (e.g., name@paytm, name@okicici). 100% of guest blessings go
-                directly into your bank account with zero gateway fees.
+                Enter your personal UPI ID (e.g., name@paytm, name@okicici) and upload your personal payment QR code. 100% of guest blessings go directly into your bank account with zero gateway fees.
               </p>
               <div className="mt-4 grid gap-4 sm:grid-cols-3">
                 <input
@@ -307,6 +297,38 @@ export const SetupPage: React.FC = () => {
                   <option value="royal">Royal Wedding Plan (₹1,999)</option>
                   <option value="heritage">Heritage Suite (₹4,999)</option>
                 </select>
+              </div>
+              <div className="mt-4">
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#667765] bg-[#EEF1EC]/80 p-5 text-center transition hover:border-[#34372F]">
+                  {qrCodePreview ? (
+                    <img
+                      src={qrCodePreview}
+                      alt="Uploaded QR code preview"
+                      className="h-24 w-24 rounded-xl border border-[#E4DFD2] bg-white object-contain p-1"
+                    />
+                  ) : (
+                    <QrCode className="h-6 w-6 text-[#667765]" />
+                  )}
+                  <span className="mt-2 text-xs font-semibold text-[#34372F]">
+                    {qrCodeFile
+                      ? qrCodeFile.name
+                      : 'Upload Payment QR Code (GPay / PhonePe / Paytm Scanner) *'}
+                  </span>
+                  <span className="mt-0.5 text-[11px] text-[#77776F]">
+                    Mandatory • Guests scan this QR code directly on your wedding page
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0] || null;
+                      setQrCodeFile(file);
+                      setQrCodePreview(file ? URL.createObjectURL(file) : '');
+                      if (file) setError('');
+                    }}
+                  />
+                </label>
               </div>
             </div>
 

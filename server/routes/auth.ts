@@ -272,14 +272,18 @@ router.post('/login', async (req, res) => {
   }
 
   let authenticated = false;
+  let emailUnconfirmedError = false;
   let supabaseSession: { access_token: string; refresh_token: string } | null = null;
   if (isSupabaseConfigured && supabaseAuth && (!user || user.email)) {
-    const emailToSign = user ? user.email : normalizedEmail;
+    const emailToSign = (user ? user.email : normalizedEmail).trim().toLowerCase();
     if (emailToSign.includes('@')) {
       const { data: sbAuthData, error: sbAuthErr } = await supabaseAuth.auth.signInWithPassword({
         email: emailToSign,
         password,
       });
+      if (sbAuthErr?.message?.toLowerCase().includes('email not confirmed')) {
+        emailUnconfirmedError = true;
+      }
       if (!sbAuthErr && sbAuthData?.user) {
         authenticated = true;
         if (sbAuthData.session) {
@@ -334,6 +338,13 @@ router.post('/login', async (req, res) => {
   }
 
   if (!user) {
+    if (emailUnconfirmedError) {
+      res.status(403).json({
+        error:
+          'Your email address has not been confirmed yet. Please verify your email or reset your password.',
+      });
+      return;
+    }
     res.status(401).json({ error: 'Invalid email/mobile or password.' });
     return;
   }
@@ -363,6 +374,13 @@ router.post('/login', async (req, res) => {
   }
 
   if (!authenticated) {
+    if (emailUnconfirmedError) {
+      res.status(403).json({
+        error:
+          'Your email address has not been confirmed yet. Please verify your email or reset your password.',
+      });
+      return;
+    }
     res.status(401).json({ error: 'Invalid email/mobile or password.' });
     return;
   }

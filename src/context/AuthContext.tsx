@@ -137,10 +137,13 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         return;
       }
       if (event === 'TOKEN_REFRESHED' && session?.access_token) {
-        if (!getAuthToken()) {
-          setAuthToken(session.access_token);
-          refreshSession();
-        }
+        setAuthToken(session.access_token);
+        refreshSession();
+        return;
+      }
+      if (event === 'SIGNED_IN' && session?.access_token && !getAuthToken()) {
+        setAuthToken(session.access_token);
+        refreshSession();
       }
     });
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, Save, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Camera, QrCode, Save, Shield, Trash2, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 import { apiFetch } from '../../lib/api';
 import { compressImageFile } from '../../lib/imageCompress';
@@ -27,7 +27,7 @@ export const SettingsTab: React.FC = () => {
   });
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
-  const [coverPhoto, setCoverPhoto] = useState<File | null>(null);
+  const [qrCodeFile, setQrCodeFile] = useState<File | null>(null);
   const [couplePhoto, setCouplePhoto] = useState<File | null>(null);
 
   // Family Access
@@ -65,10 +65,10 @@ export const SettingsTab: React.FC = () => {
     try {
       const fd = new FormData();
       Object.entries(form).forEach(([k, v]) => fd.append(k, v));
-      if (coverPhoto) fd.append('coverPhoto', await compressImageFile(coverPhoto));
+      if (qrCodeFile) fd.append('qrCode', await compressImageFile(qrCodeFile));
       if (couplePhoto) fd.append('couplePhoto', await compressImageFile(couplePhoto));
       await apiFetch(`/api/weddings/${activeWedding.id}`, { method: 'PUT', body: fd });
-      setCoverPhoto(null);
+      setQrCodeFile(null);
       setCouplePhoto(null);
       await refreshSession();
       setSaveMsg('Wedding profile & UPI settings saved.');
@@ -170,7 +170,7 @@ export const SettingsTab: React.FC = () => {
 
           <div className="rounded-2xl border border-[#E4DFD2] bg-[#F8F6EF] p-3.5">
             <p className="mb-2 text-xs font-semibold text-[#34372F]">
-              0%-Fee Personal UPI Details (Direct to Your Bank)
+              UPI Payment Configuration (0%-Fee Direct to Your Bank)
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <input
@@ -190,26 +190,28 @@ export const SettingsTab: React.FC = () => {
                 className="rounded-xl border border-[#E4DFD2] bg-white px-3.5 py-2.5 text-sm"
               />
             </div>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#667765]">
-              <Camera className="h-4 w-4 text-[#667765]" />
+            <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#667765] bg-[#EEF1EC]/70 px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#34372F]">
+              <QrCode className="h-4 w-4 text-[#667765]" />
               <span className="truncate">
-                {coverPhoto ? coverPhoto.name : 'Update Cover Photo (Optional)'}
+                {qrCodeFile
+                  ? qrCodeFile.name
+                  : 'Upload Payment QR Code (GPay / PhonePe / Paytm Scanner) *'}
               </span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp"
                 disabled={!canEdit}
                 className="hidden"
-                onChange={(e) => setCoverPhoto(e.target.files?.[0] || null)}
+                onChange={(e) => setQrCodeFile(e.target.files?.[0] || null)}
               />
             </label>
+          </div>
+
+          <div>
             <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#667765]">
               <Camera className="h-4 w-4 text-[#667765]" />
               <span className="truncate">
-                {couplePhoto ? couplePhoto.name : 'Update Bride & Groom Photo (Optional)'}
+                {couplePhoto ? couplePhoto.name : 'Upload Bride & Groom Photograph (Optional)'}
               </span>
               <input
                 type="file"

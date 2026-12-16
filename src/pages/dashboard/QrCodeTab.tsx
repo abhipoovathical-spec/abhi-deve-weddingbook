@@ -40,9 +40,14 @@ export const QrCodeTab: React.FC = () => {
   const [statusMsg, setStatusMsg] = useState('');
   const [posterPhotoFailed, setPosterPhotoFailed] = useState(false);
 
+  const publicBaseUrl = (
+    (import.meta.env.VITE_PUBLIC_SITE_URL as string | undefined) || window.location.origin
+  ).replace(/\/$/, '');
+  const originQuery = `?origin=${encodeURIComponent(publicBaseUrl)}`;
+
   const loadQr = () => {
     if (!activeWedding) return;
-    apiFetch<QrResponse>(`/api/weddings/${activeWedding.id}/qr`).then(setQrData);
+    apiFetch<QrResponse>(`/api/weddings/${activeWedding.id}/qr${originQuery}`).then(setQrData);
   };
 
   useEffect(() => {
@@ -62,9 +67,12 @@ export const QrCodeTab: React.FC = () => {
     setRegenerating(true);
     setStatusMsg('');
     try {
-      const res = await apiFetch<{ message: string }>(`/api/weddings/${activeWedding.id}/qr/regenerate`, {
-        method: 'POST',
-      });
+      const res = await apiFetch<{ message: string }>(
+        `/api/weddings/${activeWedding.id}/qr/regenerate${originQuery}`,
+        {
+          method: 'POST',
+        }
+      );
       setStatusMsg(res.message);
       loadQr();
     } finally {
@@ -117,14 +125,14 @@ export const QrCodeTab: React.FC = () => {
 
         <div className="grid gap-3 sm:grid-cols-2">
           <a
-            href={`/api/weddings/${qrData.wedding.id}/qr/png`}
+            href={`/api/weddings/${qrData.wedding.id}/qr/png${originQuery}`}
             className="flex items-center justify-center gap-2 rounded-2xl bg-[#667765] py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#777B55]"
           >
             <Download className="h-4 w-4 text-[#C5AD82]" />
             Download QR (PNG)
           </a>
           <a
-            href={`/api/weddings/${qrData.wedding.id}/qr/poster-pdf`}
+            href={`/api/weddings/${qrData.wedding.id}/qr/poster-pdf${originQuery}`}
             className="flex items-center justify-center gap-2 rounded-2xl bg-[#C5AD82] py-3.5 text-sm font-semibold text-[#34372F] shadow-sm transition hover:bg-[#DDD0B6]"
           >
             <FileText className="h-4 w-4" />
@@ -176,11 +184,11 @@ export const QrCodeTab: React.FC = () => {
           <p className="text-[11px] font-bold uppercase tracking-[0.28em] text-[#667765]">
             Wedding Book
           </p>
-          {(activeWedding?.couple_photo_url || activeWedding?.cover_photo_url) &&
+          {activeWedding?.couple_photo_url &&
             !posterPhotoFailed && (
               <div className="mx-auto mt-3 h-24 w-24 overflow-hidden rounded-full border-2 border-[#C5AD82] shadow-sm">
                 <img
-                  src={activeWedding.couple_photo_url || activeWedding.cover_photo_url || ''}
+                  src={activeWedding.couple_photo_url}
                   alt={`${qrData.wedding.groom_name} & ${qrData.wedding.bride_name}`}
                   onError={() => setPosterPhotoFailed(true)}
                   className="h-full w-full object-cover"

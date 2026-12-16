@@ -172,7 +172,7 @@ router.post(
     `);
 
     for (const file of files) {
-      const fileUrl = await saveUploadedImage(file, 'gifts');
+      const fileUrl = await saveUploadedImage(file, `${wedding.id}/gifts`);
       const photoId = generateId('photo');
       uploadedPhotos.push({
         id: photoId,

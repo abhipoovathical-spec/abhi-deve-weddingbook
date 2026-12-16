@@ -1001,17 +1001,30 @@ export async function clearAllUserData(options?: { keepSubAdmins?: boolean }): P
   let deletedAuthUsers = 0;
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    // 3. Remove uploaded objects in Supabase Storage bucket 'wedding-photos'
-    for (const folder of ['', 'gifts', 'weddings', 'screenshots']) {
-      const { data: items } = await supabaseAdmin.storage.from('wedding-photos').list(folder, {
-        limit: 1000,
-      });
-      const filePaths = (items || [])
-        .filter((item) => Boolean(item.id))
-        .map((item) => (folder ? `${folder}/${item.name}` : item.name));
-      if (filePaths.length > 0) {
-        await supabaseAdmin.storage.from('wedding-photos').remove(filePaths);
-        deletedStorageObjects += filePaths.length;
+    // 3. Remove uploaded objects in Supabase Storage buckets ('wedding-assets' and legacy 'wedding-photos')
+    for (const bucketName of ['wedding-assets', 'wedding-photos']) {
+      for (const folder of ['', 'gifts', 'weddings', 'screenshots']) {
+        const { data: items } = await supabaseAdmin.storage.from(bucketName).list(folder, {
+          limit: 1000,
+        });
+        const filePaths: string[] = [];
+        for (const item of items || []) {
+          const itemPath = folder ? `${folder}/${item.name}` : item.name;
+          if (item.id) {
+            filePaths.push(itemPath);
+          } else if (!folder) {
+            const { data: nested } = await supabaseAdmin.storage.from(bucketName).list(item.name, {
+              limit: 1000,
+            });
+            for (const subItem of nested || []) {
+              if (subItem.id) filePaths.push(`${item.name}/${subItem.name}`);
+            }
+          }
+        }
+        if (filePaths.length > 0) {
+          await supabaseAdmin.storage.from(bucketName).remove(filePaths);
+          deletedStorageObjects += filePaths.length;
+        }
       }
     }
 

@@ -8,10 +8,10 @@ import {
   Camera,
   CheckCircle2,
   Gift,
+  Heart,
   IndianRupee,
   MapPin,
   ShieldCheck,
-  Sparkles,
   Upload,
   X,
 } from 'lucide-react';
@@ -81,6 +81,7 @@ export const GuestWeddingPage: React.FC = () => {
     payeeName: string;
     upiUri: string;
     qrDataUrl: string;
+    uploadedQrUrl?: string | null;
     status: string;
   } | null>(null);
   const [verifyingOcr, setVerifyingOcr] = useState(false);
@@ -152,9 +153,9 @@ export const GuestWeddingPage: React.FC = () => {
       return;
     }
 
-    if (!data?.wedding?.upi_id) {
+    if (!data?.wedding?.upi_id && !data?.wedding?.cover_photo_url) {
       setFormError(
-        'The couple has not configured their personal UPI ID yet. Please ask them to add it in Wedding Settings.'
+        'The couple has not configured their personal UPI ID or payment QR code yet. Please ask them to add it in Wedding Settings.'
       );
       return;
     }
@@ -169,6 +170,7 @@ export const GuestWeddingPage: React.FC = () => {
         payeeName: string;
         upiUri: string;
         qrDataUrl: string;
+        uploadedQrUrl?: string | null;
         status: string;
       }>('/api/payments/direct-upi/initiate', {
         method: 'POST',
@@ -186,7 +188,11 @@ export const GuestWeddingPage: React.FC = () => {
       setDirectUpiSession(direct);
 
       // Trigger dynamic UPI intent on mobile browsers while keeping screenshot upload open below
-      if (typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) {
+      if (
+        direct.upiUri &&
+        typeof navigator !== 'undefined' &&
+        /Android|iPhone|iPad|iPod/i.test(navigator.userAgent)
+      ) {
         window.location.href = direct.upiUri;
       }
     } catch (err) {
@@ -369,7 +375,7 @@ export const GuestWeddingPage: React.FC = () => {
 
   const { wedding, paymentConfig } = data;
   const coupleDisplay = `${wedding.groom_name} & ${wedding.bride_name}`;
-  const heroCandidates = [wedding.couple_photo_url, wedding.cover_photo_url].filter(
+  const heroCandidates = [wedding.couple_photo_url].filter(
     (u, idx, arr): u is string => Boolean(u) && arr.indexOf(u) === idx
   );
 
@@ -408,7 +414,7 @@ export const GuestWeddingPage: React.FC = () => {
               />
             ) : (
               <div className="botanical-sage-gradient flex h-full w-full flex-col items-center justify-center gap-2 text-[#F8F6EF]">
-                <Sparkles className="h-12 w-12" />
+                <Heart className="h-12 w-12" strokeWidth={1.6} />
                 <span className="font-cormorant text-xl tracking-wide opacity-90">
                   {coupleDisplay}
                 </span>
@@ -682,12 +688,51 @@ export const GuestWeddingPage: React.FC = () => {
                   />
                 </div>
 
-                <div className="rounded-2xl border border-[#C5AD82]/60 bg-[#F8F6EF] px-4 py-3 text-xs text-[#34372F]">
-                  <strong>0%-Fee Direct UPI:</strong> 100% of your blessing goes directly to{' '}
-                  <span className="font-mono font-semibold">
-                    {wedding.upi_id || 'couple UPI (not yet set)'}
-                  </span>
-                  . No gateway commission or middleman fee.
+                <div className="rounded-2xl border border-[#C5AD82]/60 bg-[#F8F6EF] p-4 text-xs text-[#34372F]">
+                  <p>
+                    <strong>0%-Fee Direct UPI:</strong> 100% of your blessing goes directly to{' '}
+                    <span className="font-mono font-semibold">
+                      {wedding.upi_id ||
+                        (wedding.cover_photo_url ? 'the couple’s uploaded QR' : 'couple UPI (not yet set)')}
+                    </span>
+                    . No gateway commission or middleman fee.
+                  </p>
+
+                  {(wedding.cover_photo_url || wedding.upi_id) && (
+                    <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-[#E4DFD2] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
+                      {wedding.cover_photo_url && (
+                        <div className="flex items-center gap-3">
+                          <img
+                            src={wedding.cover_photo_url}
+                            alt="Couple Uploaded Payment QR Code"
+                            className="h-24 w-24 shrink-0 rounded-xl border border-[#E4DFD2] bg-white object-contain p-1 shadow-sm"
+                          />
+                          <div>
+                            <p className="text-xs font-semibold text-[#34372F]">
+                              Couple&apos;s Payment QR Scanner
+                            </p>
+                            <p className="mt-0.5 text-[11px] text-[#77776F]">
+                              Scan with GPay, PhonePe, or Paytm to pay ₹
+                              {(activeAmount || 0).toLocaleString('en-IN')}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+
+                      {wedding.upi_id && activeAmount > 0 && (
+                        <a
+                          href={`upi://pay?pa=${encodeURIComponent(
+                            wedding.upi_id
+                          )}&pn=${encodeURIComponent(
+                            wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`
+                          )}&am=${Number(activeAmount).toFixed(2)}&cu=INR`}
+                          className="inline-flex shrink-0 items-center justify-center rounded-xl border border-[#667765] bg-[#EEF1EC] px-3.5 py-2 text-xs font-bold text-[#667765] transition hover:bg-[#667765] hover:text-white"
+                        >
+                          Tap to Pay ₹{Number(activeAmount).toLocaleString('en-IN')} via UPI
+                        </a>
+                      )}
+                    </div>
+                  )}
                 </div>
 
                 {formError && (
@@ -698,7 +743,7 @@ export const GuestWeddingPage: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={submitting || !wedding.upi_id}
+                  disabled={submitting || (!wedding.upi_id && !wedding.cover_photo_url)}
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#667765] py-4 text-base font-bold text-white shadow-sage transition hover:bg-[#777B55] disabled:opacity-60"
                 >
                   <ShieldCheck className="h-5 w-5 text-[#C5AD82]" />
@@ -723,42 +768,60 @@ export const GuestWeddingPage: React.FC = () => {
 
                     <div className="text-center">
                       <p className="text-xs font-semibold text-[#34372F]">
-                        Scan QR Code (Desktop) or Tap a UPI App (Mobile)
+                        {directUpiSession.upiUri
+                          ? 'Scan QR Code (Desktop) or Tap a UPI App (Mobile)'
+                          : 'Scan Couple’s Uploaded Payment QR Code'}
                       </p>
-                      <div className="mx-auto mt-2.5 inline-block rounded-2xl border border-[#E4DFD2] bg-white p-3 shadow-sm">
-                        <img
-                          src={directUpiSession.qrDataUrl}
-                          alt="Direct UPI Payment QR"
-                          className="h-44 w-44 object-contain"
-                        />
+                      <div className="mx-auto mt-2.5 flex flex-wrap items-center justify-center gap-3">
+                        <div className="inline-block rounded-2xl border border-[#E4DFD2] bg-white p-3 shadow-sm">
+                          <img
+                            src={directUpiSession.qrDataUrl}
+                            alt="Direct UPI Payment QR"
+                            className="h-44 w-44 object-contain"
+                          />
+                        </div>
+                        {directUpiSession.upiUri && directUpiSession.uploadedQrUrl && (
+                          <div className="inline-block rounded-2xl border border-[#E4DFD2] bg-white p-3 shadow-sm">
+                            <img
+                              src={directUpiSession.uploadedQrUrl}
+                              alt="Couple Uploaded QR"
+                              className="h-44 w-44 object-contain"
+                            />
+                            <p className="mt-1 text-[10px] font-medium text-[#77776F]">
+                              Couple&apos;s QR
+                            </p>
+                          </div>
+                        )}
                       </div>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-2">
-                      {[
-                        {
-                          label: 'Paytm',
-                          href: directUpiSession.upiUri.replace('upi://pay?', 'paytmmp://pay?'),
-                        },
-                        {
-                          label: 'Google Pay',
-                          href: directUpiSession.upiUri.replace('upi://pay?', 'tez://upi/pay?'),
-                        },
-                        {
-                          label: 'PhonePe',
-                          href: directUpiSession.upiUri.replace('upi://pay?', 'phonepe://pay?'),
-                        },
-                        { label: 'Any UPI App', href: directUpiSession.upiUri },
-                      ].map((app) => (
-                        <a
-                          key={app.label}
-                          href={app.href}
-                          className="rounded-xl border border-[#667765] bg-white py-2.5 text-center text-xs font-bold text-[#667765] transition hover:bg-[#667765] hover:text-white"
-                        >
-                          Open {app.label}
-                        </a>
-                      ))}
-                    </div>
+                    {directUpiSession.upiUri && (
+                      <div className="grid grid-cols-2 gap-2">
+                        {[
+                          {
+                            label: 'Paytm',
+                            href: directUpiSession.upiUri.replace('upi://pay?', 'paytmmp://pay?'),
+                          },
+                          {
+                            label: 'Google Pay',
+                            href: directUpiSession.upiUri.replace('upi://pay?', 'tez://upi/pay?'),
+                          },
+                          {
+                            label: 'PhonePe',
+                            href: directUpiSession.upiUri.replace('upi://pay?', 'phonepe://pay?'),
+                          },
+                          { label: 'Any UPI App', href: directUpiSession.upiUri },
+                        ].map((app) => (
+                          <a
+                            key={app.label}
+                            href={app.href}
+                            className="rounded-xl border border-[#667765] bg-white py-2.5 text-center text-xs font-bold text-[#667765] transition hover:bg-[#667765] hover:text-white"
+                          >
+                            Open {app.label}
+                          </a>
+                        ))}
+                      </div>
+                    )}
 
                     {/* Step 2: Upload Payment Screenshot Section */}
                     <div className="border-t border-[#C5AD82]/40 pt-4">

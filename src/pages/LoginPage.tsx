@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { BookHeart, KeyRound, Lock, Mail, ShieldCheck, Sparkles } from 'lucide-react';
+import { BookHeart, Heart, KeyRound, Lock, Mail, ShieldCheck } from 'lucide-react';
 import { apiFetch, setAuthToken } from '../lib/api';
 import { supabase } from '../lib/supabase';
 import { isAdminRole, useAuth, Wedding } from '../context/AuthContext';
@@ -31,6 +31,10 @@ export const LoginPage: React.FC = () => {
     setError('');
     setLoading(true);
     try {
+      const cleanIdentifier = identifier.trim();
+      const normalizedIdentifier = cleanIdentifier.includes('@')
+        ? cleanIdentifier.toLowerCase()
+        : cleanIdentifier;
       const data = await apiFetch<{
         user: { role: string };
         token?: string;
@@ -38,7 +42,7 @@ export const LoginPage: React.FC = () => {
         weddings: Wedding[];
       }>('/api/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier: normalizedIdentifier, password }),
       });
       if (data.token) setAuthToken(data.token);
       if (supabase && data.supabaseSession?.access_token && data.supabaseSession?.refresh_token) {
@@ -83,7 +87,7 @@ export const LoginPage: React.FC = () => {
 
             <div className="relative mt-10 rounded-2xl border border-white/20 bg-white/10 p-5 text-xs backdrop-blur-md">
               <p className="flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[#C5AD82]">
-                <Sparkles className="h-3.5 w-3.5" /> Every Gift Has a Story
+                <Heart className="h-3.5 w-3.5" strokeWidth={1.75} /> Every Gift Has a Story
               </p>
               <BotanicalDivider className="my-3" />
               <ul className="space-y-2 text-[#F1EEE5]/90">

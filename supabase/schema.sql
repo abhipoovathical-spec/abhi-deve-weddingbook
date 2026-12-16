@@ -459,3 +459,97 @@ CREATE POLICY "Users read own reported issues" ON public.reported_issues
   USING (
     lower(reporter_email) = lower(coalesce((SELECT auth.jwt()) ->> 'email', ''))
   );
+
+-- ============================================================
+-- AUTO-UPSERT PROFILE TRIGGER WHEN auth.users ROW IS CREATED
+-- ============================================================
+CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+RETURNS TRIGGER
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public
+AS $$
+DECLARE
+  v_bride TEXT;
+  v_groom TEXT;
+  v_full TEXT;
+  v_mobile TEXT;
+  v_role TEXT;
+BEGIN
+  v_bride := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'bride_name'), ''), 'Bride');
+  v_groom := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'groom_name'), ''), 'Groom');
+  v_full := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'full_name'), ''), v_groom || ' & ' || v_bride);
+  v_mobile := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'mobile'), ''), '');
+  v_role := COALESCE(NULLIF(TRIM(NEW.raw_user_meta_data->>'role'), ''), 'couple');
+
+  INSERT INTO public.users (id, auth_uid, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+  VALUES (
+    NEW.id::TEXT,
+    NEW.id,
+    v_bride,
+    v_groom,
+    v_full,
+    LOWER(TRIM(NEW.email)),
+    v_mobile,
+    '__SUPABASE_AUTH__',
+    v_role,
+    TRUE
+  )
+  ON CONFLICT (email) DO UPDATE
+  SET auth_uid = COALESCE(public.users.auth_uid, EXCLUDED.auth_uid),
+      updated_at = NOW();
+
+  RETURN NEW;
+END;
+$$;
+
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+CREATE TRIGGER on_auth_user_created
+AFTER INSERT ON auth.users
+FOR EACH ROW
+EXECUTE FUNCTION public.handle_new_auth_user();
+
+-- ============================================================
+-- SUPABASE STORAGE BUCKET ('wedding-assets') & RLS POLICIES
+-- ============================================================
+INSERT INTO storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
+VALUES (
+  'wedding-assets',
+  'wedding-assets',
+  TRUE,
+  8388608,
+  ARRAY['image/jpeg', 'image/png', 'image/webp']
+)
+ON CONFLICT (id) DO UPDATE
+SET public = TRUE,
+    file_size_limit = EXCLUDED.file_size_limit,
+    allowed_mime_types = EXCLUDED.allowed_mime_types;
+
+DROP POLICY IF EXISTS "Public read wedding-assets" ON storage.objects;
+CREATE POLICY "Public read wedding-assets"
+  ON storage.objects
+  FOR SELECT
+  TO anon, authenticated
+  USING (bucket_id = 'wedding-assets');
+
+DROP POLICY IF EXISTS "Authenticated upload wedding-assets" ON storage.objects;
+CREATE POLICY "Authenticated upload wedding-assets"
+  ON storage.objects
+  FOR INSERT
+  TO authenticated
+  WITH CHECK (bucket_id = 'wedding-assets');
+
+DROP POLICY IF EXISTS "Authenticated update wedding-assets" ON storage.objects;
+CREATE POLICY "Authenticated update wedding-assets"
+  ON storage.objects
+  FOR UPDATE
+  TO authenticated
+  USING (bucket_id = 'wedding-assets')
+  WITH CHECK (bucket_id = 'wedding-assets');
+
+DROP POLICY IF EXISTS "Anonymous guest upload wedding-assets" ON storage.objects;
+CREATE POLICY "Anonymous guest upload wedding-assets"
+  ON storage.objects
+  FOR INSERT
+  TO anon
+  WITH CHECK (bucket_id = 'wedding-assets');

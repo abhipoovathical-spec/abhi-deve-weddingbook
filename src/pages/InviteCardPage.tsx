@@ -10,7 +10,6 @@ import {
   Heart,
   MapPin,
   Phone,
-  Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '../lib/api';
 import { WeddingCard } from './dashboard/WeddingCardsTab';
@@ -264,7 +263,7 @@ export const InviteCardPage: React.FC = () => {
 
         <div className="relative text-center">
           <div className={`inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.28em] ${theme.accent}`}>
-            <Sparkles className="h-3.5 w-3.5" />
+            <Heart className="h-3.5 w-3.5" strokeWidth={1.75} />
             <span>Together With Their Families</span>
           </div>
 
@@ -307,7 +306,7 @@ export const InviteCardPage: React.FC = () => {
             {countdown.passed ? (
               <div className="space-y-2 py-2">
                 <span className={`inline-flex items-center gap-1.5 rounded-full border ${theme.border} px-4 py-1 text-xs font-semibold uppercase tracking-widest ${theme.accent}`}>
-                  <Sparkles className="h-3.5 w-3.5" />
+                  <Heart className="h-3.5 w-3.5" strokeWidth={1.75} />
                   Happily Celebrated • Permanent Keepsake
                 </span>
                 <p className={`text-xs ${theme.mutedText}`}>

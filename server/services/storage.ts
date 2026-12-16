@@ -4,23 +4,23 @@ import crypto from 'node:crypto';
 import { env, isSupabaseConfigured } from '../config/env.js';
 import { supabaseAdmin } from './supabase.js';
 
-const BUCKET_NAME = 'wedding-photos';
+export const STORAGE_BUCKET = 'wedding-assets';
 let bucketEnsured = false;
 
-async function ensurePublicBucket(): Promise<boolean> {
+export async function ensurePublicBucket(): Promise<boolean> {
   if (!isSupabaseConfigured || !supabaseAdmin) return false;
   if (bucketEnsured) return true;
 
   try {
     const { data: buckets, error: listError } = await supabaseAdmin.storage.listBuckets();
-    if (!listError && buckets?.some((b) => b.name === BUCKET_NAME)) {
+    if (!listError && buckets?.some((b) => b.name === STORAGE_BUCKET)) {
       bucketEnsured = true;
       return true;
     }
 
-    const { error: createError } = await supabaseAdmin.storage.createBucket(BUCKET_NAME, {
+    const { error: createError } = await supabaseAdmin.storage.createBucket(STORAGE_BUCKET, {
       public: true,
-      fileSizeLimit: 5 * 1024 * 1024,
+      fileSizeLimit: 8 * 1024 * 1024,
       allowedMimeTypes: ['image/jpeg', 'image/png', 'image/webp'],
     });
     if (!createError || createError.message.toLowerCase().includes('already exists')) {
@@ -43,23 +43,36 @@ function getExtension(mimetype: string): string {
 
 export async function saveUploadedImage(
   file: Express.Multer.File,
-  subfolder: 'gifts' | 'weddings' | 'screenshots'
+  folderOrWeddingId: string
 ): Promise<string> {
-  const filename = `${Date.now()}-${crypto.randomBytes(8).toString('hex')}${getExtension(
+  const cleanFolder =
+    folderOrWeddingId
+      .replace(/[^a-zA-Z0-9_/-]/g, '')
+      .replace(/^\/+|\/+$/g, '') || 'uploads';
+
+  const safeBaseName =
+    path
+      .basename(file.originalname || 'image', path.extname(file.originalname || ''))
+      .replace(/[^a-zA-Z0-9_-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 40) || 'image';
+
+  const filename = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}-${safeBaseName}${getExtension(
     file.mimetype
   )}`;
-  const storagePath = `${subfolder}/${filename}`;
+  const storagePath = `${cleanFolder}/${filename}`;
 
   if (isSupabaseConfigured && supabaseAdmin && (await ensurePublicBucket())) {
     const { error: uploadError } = await supabaseAdmin.storage
-      .from(BUCKET_NAME)
+      .from(STORAGE_BUCKET)
       .upload(storagePath, file.buffer, {
         contentType: file.mimetype,
         upsert: true,
       });
 
     if (!uploadError) {
-      const { data } = supabaseAdmin.storage.from(BUCKET_NAME).getPublicUrl(storagePath);
+      const { data } = supabaseAdmin.storage.from(STORAGE_BUCKET).getPublicUrl(storagePath);
       if (data?.publicUrl) {
         return data.publicUrl;
       }
@@ -74,8 +87,8 @@ export async function saveUploadedImage(
   }
 
   // Fallback to local disk storage (for offline local development)
-  const targetDir = path.join(env.uploadsDir, subfolder);
+  const targetDir = path.join(env.uploadsDir, cleanFolder);
   fs.mkdirSync(targetDir, { recursive: true });
   fs.writeFileSync(path.join(targetDir, filename), file.buffer);
-  return `/uploads/${subfolder}/${filename}`;
+  return `/uploads/${cleanFolder}/${filename}`;
 }

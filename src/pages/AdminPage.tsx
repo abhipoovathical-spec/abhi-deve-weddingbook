@@ -7,8 +7,8 @@ import {
   CheckCircle2,
   Database,
   Lock,
+  Heart,
   ShieldCheck,
-  Sparkles,
   Trash2,
   UserPlus,
   Users,
@@ -217,7 +217,7 @@ export const AdminPage: React.FC = () => {
               to="/cards"
               className="inline-flex items-center gap-2 rounded-full bg-[#667765] px-5 py-2.5 text-xs font-semibold uppercase tracking-wider text-white shadow-sage transition hover:bg-[#777B55]"
             >
-              <Sparkles className="h-3.5 w-3.5 text-[#C5AD82]" />
+              <Heart className="h-3.5 w-3.5 text-[#C5AD82]" strokeWidth={1.75} />
               Wedding Card Creator
             </Link>
             <Link

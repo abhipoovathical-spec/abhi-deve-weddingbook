@@ -1,7 +1,7 @@
 import React, { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { motion, useScroll, useTransform } from 'framer-motion';
-import { ArrowRight, CheckCircle2, QrCode, ShieldCheck, Smartphone, Sparkles } from 'lucide-react';
+import { ArrowRight, CheckCircle2, Heart, QrCode, ShieldCheck, Smartphone } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { t } from '../i18n/translations';
 import { BotanicalCorner, BotanicalDivider, BotanicalSprig } from './BotanicalDecor';
@@ -47,7 +47,7 @@ export const HeroVisualShowcase: React.FC = () => {
           className="mx-auto max-w-3xl text-center"
         >
           <p className="inline-flex max-w-full flex-wrap items-center justify-center gap-2 rounded-full border border-[#E4DFD2] bg-white px-3.5 py-1.5 text-[10px] font-medium uppercase tracking-[0.18em] text-[#667765] shadow-sm sm:px-4 sm:text-[11px] sm:tracking-[0.24em]">
-            <Sparkles className="h-3.5 w-3.5 shrink-0 text-[#C5AD82]" />
+            <Heart className="h-3.5 w-3.5 shrink-0 text-[#C5AD82]" strokeWidth={1.75} />
             <span>{t(language, 'tagline')}</span>
           </p>
 

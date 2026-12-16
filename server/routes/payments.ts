@@ -29,6 +29,7 @@ type WeddingPaymentRow = {
   bride_name: string;
   owner_user_id: string;
   status: string;
+  cover_photo_url: string | null;
   upi_id: string | null;
   upi_payee_name: string | null;
   upi_note: string | null;
@@ -37,7 +38,7 @@ type WeddingPaymentRow = {
 async function findActiveWeddingBySlug(slug: string): Promise<WeddingPaymentRow | undefined> {
   let wedding = db
     .prepare(
-      'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
+      'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, cover_photo_url, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
     )
     .get(slug) as WeddingPaymentRow | undefined;
 
@@ -45,7 +46,7 @@ async function findActiveWeddingBySlug(slug: string): Promise<WeddingPaymentRow 
     await hydrateWeddingRow({ slug });
     wedding = db
       .prepare(
-        'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
+        'SELECT id, wedding_code, groom_name, bride_name, owner_user_id, status, cover_photo_url, upi_id, upi_payee_name, upi_note FROM weddings WHERE slug = ?'
       )
       .get(slug) as WeddingPaymentRow | undefined;
   }
@@ -104,9 +105,9 @@ router.post('/direct-upi/initiate', async (req, res) => {
     return;
   }
 
-  if (!wedding.upi_id) {
+  if (!wedding.upi_id && !wedding.cover_photo_url) {
     res.status(400).json({
-      error: 'The couple has not configured a personal UPI ID yet. Please check Wedding Settings.',
+      error: 'The couple has not configured a personal UPI ID or QR code yet. Please check Wedding Settings.',
     });
     return;
   }
@@ -123,16 +124,21 @@ router.post('/direct-upi/initiate', async (req, res) => {
       res.status(409).json({ error: 'This contribution has already been verified and recorded.' });
       return;
     }
-    const upiUri = buildDirectUpiUri(wedding, Number(data.amount), existing.transaction_ref || undefined);
-    const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 320, margin: 2 });
+    const upiUri = wedding.upi_id
+      ? buildDirectUpiUri(wedding, Number(data.amount), existing.transaction_ref || undefined)
+      : '';
+    const qrDataUrl = wedding.upi_id
+      ? await QRCode.toDataURL(upiUri, { width: 320, margin: 2 })
+      : wedding.cover_photo_url || '';
     res.json({
       paymentRecordId: existing.id,
       transactionRef: existing.transaction_ref,
       amount: Number(data.amount),
-      upiId: wedding.upi_id,
+      upiId: wedding.upi_id || 'Uploaded Payment QR',
       payeeName: wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`,
       upiUri,
       qrDataUrl,
+      uploadedQrUrl: wedding.cover_photo_url || null,
       status: existing.status,
     });
     return;
@@ -217,17 +223,20 @@ router.post('/direct-upi/initiate', async (req, res) => {
     invalidateWeddingHydration(wedding.id);
   }
 
-  const upiUri = buildDirectUpiUri(wedding, data.amount, intentRef);
-  const qrDataUrl = await QRCode.toDataURL(upiUri, { width: 320, margin: 2 });
+  const upiUri = wedding.upi_id ? buildDirectUpiUri(wedding, data.amount, intentRef) : '';
+  const qrDataUrl = wedding.upi_id
+    ? await QRCode.toDataURL(upiUri, { width: 320, margin: 2 })
+    : wedding.cover_photo_url || '';
 
   res.status(201).json({
     paymentRecordId,
     transactionRef: intentRef,
     amount: data.amount,
-    upiId: wedding.upi_id,
+    upiId: wedding.upi_id || 'Uploaded Payment QR',
     payeeName: wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`,
     upiUri,
     qrDataUrl,
+    uploadedQrUrl: wedding.cover_photo_url || null,
     status: 'pending',
   });
 });
@@ -301,7 +310,11 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
     return;
   }
 
-  const expectedUpi = (wedding.upi_id || data.coupleUpiId || '').trim();
+  const expectedUpi = (
+    wedding.upi_id ||
+    data.coupleUpiId ||
+    (wedding.cover_photo_url ? 'Uploaded Payment QR' : '')
+  ).trim();
   const expectedPayee = (
     wedding.upi_payee_name || `${wedding.groom_name} & ${wedding.bride_name}`
   ).trim();
@@ -378,7 +391,7 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
     return;
   }
 
-  const screenshotUrl = await saveUploadedImage(req.file, 'screenshots');
+  const screenshotUrl = await saveUploadedImage(req.file, `${wedding.id}/screenshots`);
   const verifiedAt = new Date().toISOString();
   const actualAmount = ocr.actualAmount;
   const rawPayloadObj = {
