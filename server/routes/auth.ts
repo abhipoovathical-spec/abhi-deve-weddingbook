@@ -97,21 +97,22 @@ router.post('/register', async (req, res) => {
 
   // Create Supabase Auth user first so users.id matches auth.users.id across cold starts
   if (isSupabaseConfigured && supabaseAdmin) {
-    const { data: createdAuth } = await supabaseAdmin.auth.admin
-      .createUser({
-        email: normalizedEmail,
-        password,
-        email_confirm: true,
-        user_metadata: {
-          full_name: fullName,
-          bride_name: brideName,
-          groom_name: groomName,
-          mobile: normalizedMobile,
-          role: 'couple',
-        },
-      })
-      .catch(() => ({ data: { user: null } }));
+    const { data: createdAuth, error: createAuthErr } = await supabaseAdmin.auth.admin.createUser({
+      email: normalizedEmail,
+      password,
+      email_confirm: true,
+      user_metadata: {
+        full_name: fullName,
+        bride_name: brideName,
+        groom_name: groomName,
+        mobile: normalizedMobile,
+        role: 'couple',
+      },
+    });
 
+    if (createAuthErr) {
+      console.warn('Supabase auth.createUser warning:', createAuthErr.message);
+    }
     authUid = createdAuth?.user?.id || null;
 
     if (supabaseAuth) {
@@ -123,6 +124,9 @@ router.post('/register', async (req, res) => {
           access_token: signInData.session.access_token,
           refresh_token: signInData.session.refresh_token,
         };
+        if (!authUid && signInData.user?.id) {
+          authUid = signInData.user.id;
+        }
       }
     }
   }
@@ -135,7 +139,7 @@ router.post('/register', async (req, res) => {
   `).run(userId, brideName, groomName, fullName, normalizedEmail, normalizedMobile, passwordHash);
 
   if (isSupabaseConfigured && supabaseAdmin) {
-    await syncUpsert(
+    const syncRes = await syncUpsert(
       'users',
       {
         id: userId,
@@ -145,12 +149,16 @@ router.post('/register', async (req, res) => {
         full_name: fullName,
         email: normalizedEmail,
         mobile: normalizedMobile,
-        password_hash: authUid ? '__SUPABASE_AUTH__' : passwordHash,
+        password_hash: passwordHash,
         role: 'couple',
         is_active: true,
       },
       { onConflict: 'email' }
     );
+    if (!syncRes.ok) {
+      res.status(500).json({ error: 'Unable to save account to database. Please try again.' });
+      return;
+    }
   }
 
   // Link any pending family member invitations for this email
@@ -185,7 +193,14 @@ router.post('/login', async (req, res) => {
   const { identifier, password } = parsed.data;
   const clean = identifier.trim();
   const normalizedEmail = clean.toLowerCase();
-  const normalizedMobile = clean.replace(/\s+/g, '');
+  const rawMobile = clean.replace(/\s+/g, '');
+  const digitsOnly = rawMobile.replace(/\D/g, '');
+  const normalizedMobile =
+    digitsOnly.length === 12 && digitsOnly.startsWith('91')
+      ? digitsOnly.slice(2)
+      : digitsOnly.length === 11 && digitsOnly.startsWith('0')
+      ? digitsOnly.slice(1)
+      : rawMobile;
 
   let user = db
     .prepare(
@@ -329,12 +344,18 @@ router.post('/login', async (req, res) => {
       authenticated = true;
       // Lazily ensure legacy user exists in Supabase Auth for future recovery
       if (isSupabaseConfigured && supabaseAdmin) {
-        supabaseAdmin.auth.admin
+        await supabaseAdmin.auth.admin
           .createUser({
             email: user.email,
             password,
             email_confirm: true,
-            user_metadata: { full_name: user.full_name, role: user.role },
+            user_metadata: {
+              full_name: user.full_name,
+              bride_name: user.bride_name,
+              groom_name: user.groom_name,
+              mobile: user.mobile,
+              role: user.role,
+            },
           })
           .catch(() => undefined);
       }
@@ -351,11 +372,35 @@ router.post('/login', async (req, res) => {
     return;
   }
 
+  // Ensure user's latest profile & password hash are permanently persisted in Supabase on login
+  if (isSupabaseConfigured && supabaseAdmin) {
+    const hashToPersist =
+      user.password_hash && user.password_hash !== '__SUPABASE_AUTH__'
+        ? user.password_hash
+        : bcrypt.hashSync(password, 10);
+    await syncUpsert(
+      'users',
+      {
+        id: user.id,
+        bride_name: user.bride_name,
+        groom_name: user.groom_name,
+        full_name: user.full_name,
+        email: user.email.toLowerCase(),
+        mobile: user.mobile,
+        password_hash: hashToPersist,
+        role: user.role,
+        is_active: true,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'email' }
+    );
+  }
+
   // Link any pending family invites on login
   db.prepare(`
     UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
   `).run(user.id, user.email.toLowerCase());
-  void syncUpdate('wedding_members', { user_id: user.id }, { invited_email: user.email.toLowerCase() });
+  await syncUpdate('wedding_members', { user_id: user.id }, { invited_email: user.email.toLowerCase() });
 
   const authUser = {
     id: user.id,

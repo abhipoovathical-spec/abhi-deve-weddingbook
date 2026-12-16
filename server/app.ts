@@ -6,7 +6,7 @@ import cookieParser from 'cookie-parser';
 import rateLimit from 'express-rate-limit';
 import path from 'node:path';
 import fs from 'node:fs';
-import { env, isSupabaseConfigured } from './config/env.js';
+import { env, isGeminiConfigured, isSupabaseConfigured } from './config/env.js';
 import { ensureDatabaseReady } from './db/database.js';
 import { ensureSupabaseAdminSeed } from './services/supabaseSeed.js';
 import authRoutes from './routes/auth.js';
@@ -89,6 +89,8 @@ app.get('/api/health', (_req, res) => {
     ok: true,
     service: 'Wedding Book API',
     supabase: isSupabaseConfigured ? 'connected' : 'disabled',
+    supabaseAuth: Boolean(env.supabaseUrl && env.supabaseAnonKey),
+    aiOcr: isGeminiConfigured ? 'configured' : 'missing',
     timestamp: new Date().toISOString(),
   });
 });
