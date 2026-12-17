@@ -398,7 +398,7 @@ router.post('/login', async (req, res) => {
   if (!authenticated && user.password_hash !== '__SUPABASE_AUTH__') {
     if (user.password_hash && bcrypt.compareSync(password, user.password_hash)) {
       authenticated = true;
-      // Lazily ensure legacy user exists in Supabase Auth for future recovery
+      // Lazily ensure legacy user exists in Supabase Auth for future recovery & session persistence
       if (isSupabaseConfigured && supabaseAdmin) {
         const { data: legacyCreated } = await supabaseAdmin.auth.admin
           .createUser({
@@ -415,6 +415,21 @@ router.post('/login', async (req, res) => {
           })
           .catch(() => ({ data: { user: null } }));
         legacyAuthUid = legacyCreated?.user?.id || null;
+
+        if (supabaseAuth && !supabaseSession) {
+          const { data: signData } = await supabaseAuth.auth
+            .signInWithPassword({ email: user.email.toLowerCase(), password })
+            .catch(() => ({ data: { session: null } }));
+          if (signData?.session) {
+            supabaseSession = {
+              access_token: signData.session.access_token,
+              refresh_token: signData.session.refresh_token,
+            };
+            if (!legacyAuthUid && signData.user?.id) {
+              legacyAuthUid = signData.user.id;
+            }
+          }
+        }
       }
     }
   }
@@ -436,6 +451,8 @@ router.post('/login', async (req, res) => {
     return;
   }
 
+  let canonicalUserId = user.id;
+
   // Ensure user's latest profile & password hash are permanently persisted in Supabase on login
   if (isSupabaseConfigured && supabaseAdmin) {
     const hashToPersist =
@@ -449,7 +466,8 @@ router.post('/login', async (req, res) => {
       .maybeSingle();
 
     if (existingSb?.id) {
-      await syncUpdate(
+      canonicalUserId = String(existingSb.id);
+      const updRes = await syncUpdate(
         'users',
         {
           bride_name: user.bride_name,
@@ -462,33 +480,68 @@ router.post('/login', async (req, res) => {
           ...(legacyAuthUid && !existingSb.auth_uid ? { auth_uid: legacyAuthUid } : {}),
           updated_at: new Date().toISOString(),
         },
-        { id: existingSb.id }
+        { id: canonicalUserId }
       );
+      if (!updRes.ok) {
+        res.status(500).json({ error: 'Unable to sync account record in database. Please try again.' });
+        return;
+      }
     } else {
-      await syncUpsert('users', {
-        id: user.id,
-        auth_uid: legacyAuthUid || user.id,
-        bride_name: user.bride_name,
-        groom_name: user.groom_name,
-        full_name: user.full_name,
-        email: user.email.toLowerCase(),
-        mobile: user.mobile,
-        password_hash: hashToPersist,
-        role: user.role,
-        is_active: true,
-        updated_at: new Date().toISOString(),
-      });
+      const upsRes = await syncUpsert(
+        'users',
+        {
+          id: canonicalUserId,
+          auth_uid: legacyAuthUid || canonicalUserId,
+          bride_name: user.bride_name,
+          groom_name: user.groom_name,
+          full_name: user.full_name,
+          email: user.email.toLowerCase(),
+          mobile: user.mobile,
+          password_hash: hashToPersist,
+          role: user.role,
+          is_active: true,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'email' }
+      );
+      if (!upsRes.ok) {
+        res.status(500).json({ error: 'Unable to save couple account permanently in database.' });
+        return;
+      }
+      const { data: savedSb } = await supabaseAdmin
+        .from('users')
+        .select('id')
+        .ilike('email', user.email.toLowerCase())
+        .maybeSingle();
+      if (savedSb?.id) canonicalUserId = String(savedSb.id);
+    }
+
+    if (canonicalUserId !== user.id) {
+      db.prepare(
+        `INSERT OR REPLACE INTO users
+         (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)`
+      ).run(
+        canonicalUserId,
+        user.bride_name,
+        user.groom_name,
+        user.full_name,
+        user.email.toLowerCase(),
+        user.mobile,
+        hashToPersist,
+        user.role
+      );
     }
   }
 
   // Link any pending family invites on login
   db.prepare(`
     UPDATE wedding_members SET user_id = ? WHERE LOWER(invited_email) = ? AND user_id IS NULL
-  `).run(user.id, user.email.toLowerCase());
-  await syncUpdate('wedding_members', { user_id: user.id }, { invited_email: user.email.toLowerCase() });
+  `).run(canonicalUserId, user.email.toLowerCase());
+  await syncUpdate('wedding_members', { user_id: canonicalUserId }, { invited_email: user.email.toLowerCase() });
 
   const authUser = {
-    id: user.id,
+    id: canonicalUserId,
     email: user.email,
     mobile: user.mobile,
     role: user.role,
@@ -500,7 +553,7 @@ router.post('/login', async (req, res) => {
   const token = signSessionToken(authUser);
   setSessionCookie(res, token);
 
-  const weddings = await hydrateAndGetWeddings(user.id, user.email, user.role);
+  const weddings = await hydrateAndGetWeddings(canonicalUserId, user.email, user.role);
   res.json({ user: authUser, token, supabaseSession, weddings });
 });
 
