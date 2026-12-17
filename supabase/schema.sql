@@ -503,11 +503,14 @@ ALTER TABLE public.gifts
 -- ============================================================
 -- AUTO-UPSERT PROFILE TRIGGER WHEN auth.users ROW IS CREATED
 -- ============================================================
-CREATE OR REPLACE FUNCTION public.handle_new_auth_user()
+DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+DROP FUNCTION IF EXISTS public.handle_new_auth_user();
+
+CREATE OR REPLACE FUNCTION private.handle_new_auth_user()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 SECURITY DEFINER
-SET search_path = public
+SET search_path = ''
 AS $$
 DECLARE
   v_bride TEXT;
@@ -543,11 +546,14 @@ BEGIN
 END;
 $$;
 
-DROP TRIGGER IF EXISTS on_auth_user_created ON auth.users;
+REVOKE ALL ON FUNCTION private.handle_new_auth_user() FROM PUBLIC, anon, authenticated;
+
 CREATE TRIGGER on_auth_user_created
 AFTER INSERT ON auth.users
 FOR EACH ROW
-EXECUTE FUNCTION public.handle_new_auth_user();
+EXECUTE FUNCTION private.handle_new_auth_user();
+
+REVOKE ALL ON TABLE public.password_resets FROM anon, authenticated;
 
 -- ============================================================
 -- SUPABASE STORAGE BUCKET ('wedding-assets') & RLS POLICIES
