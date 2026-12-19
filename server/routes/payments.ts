@@ -357,40 +357,143 @@ const verifyPaymentHandler: RequestHandler = async (req, res) => {
 
   let ocr;
   try {
+    const currentIstDateTime = new Date().toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: 'short',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
     ocr = await verifyUpiScreenshotWithGemini({
       imageBuffer: req.file.buffer,
       mimeType: req.file.mimetype,
       expectedUpiId: expectedUpi,
       expectedPayeeName: expectedPayee,
+      currentIstDateTime,
     });
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'AI receipt verification failed.';
+    const msg = err instanceof Error ? err.message : 'Invalid: AI receipt verification failed.';
     const statusCode = msg.includes('GEMINI_API_KEY') ? 503 : 400;
-    res.status(statusCode).json({ error: msg });
+    res.status(statusCode).json({ error: msg, invalid: true });
+    return;
+  }
+
+  if (ocr.isSuspiciousOrFake) {
+    res.status(400).json({
+      invalid: true,
+      error: `Invalid: Fake, demo, or tampered payment screenshot detected${
+        ocr.rejectionReason ? ` (${ocr.rejectionReason})` : ''
+      }. Please upload a genuine payment confirmation screenshot.`,
+    });
     return;
   }
 
   if (!ocr.isSuccess) {
     res.status(400).json({
-      error:
-        'Screenshot does not show a completed/successful UPI payment. Pending, failed, or non-payment images cannot be verified.',
+      invalid: true,
+      error: `Invalid: Screenshot does not show a completed UPI payment${
+        ocr.rejectionReason ? ` (${ocr.rejectionReason})` : ''
+      }. Pending, failed, or non-payment images cannot be verified.`,
     });
     return;
   }
 
   if (!ocr.actualAmount || ocr.actualAmount <= 0 || !Number.isFinite(ocr.actualAmount)) {
     res.status(400).json({
-      error: 'Could not extract a valid paid amount from the uploaded screenshot.',
+      invalid: true,
+      error: 'Invalid: Could not extract a valid paid amount from the uploaded screenshot.',
+    });
+    return;
+  }
+
+  // Validate payment date and time printed on the receipt against current IST time
+  if (!ocr.paymentDateTimeIso) {
+    res.status(400).json({
+      invalid: true,
+      error:
+        'Invalid: Payment date and time are not clearly visible on this screenshot. Please upload the full confirmation screenshot.',
+    });
+    return;
+  }
+
+  const normalizedIso = /[Zz]|[+-]\d{2}:?\d{2}$/.test(ocr.paymentDateTimeIso)
+    ? ocr.paymentDateTimeIso
+    : `${ocr.paymentDateTimeIso}+05:30`;
+  const receiptTimeMs = Date.parse(normalizedIso);
+  if (!Number.isFinite(receiptTimeMs)) {
+    res.status(400).json({
+      invalid: true,
+      error: `Invalid: Unreadable payment date/time (${ocr.paymentDateTimeRaw || ocr.paymentDateTimeIso}).`,
+    });
+    return;
+  }
+
+  const nowMs = Date.now();
+  const istDayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  });
+  const receiptIstDay = istDayFormatter.format(new Date(receiptTimeMs));
+  const todayIstDay = istDayFormatter.format(new Date(nowMs));
+  const ageMinutes = (nowMs - receiptTimeMs) / (60 * 1000);
+
+  if (receiptIstDay !== todayIstDay || ageMinutes > 60 || ageMinutes < -10) {
+    res.status(400).json({
+      invalid: true,
+      error: `Invalid: Screenshot payment date/time (${
+        ocr.paymentDateTimeRaw || ocr.paymentDateTimeIso
+      }) does not match current payment time. Only screenshots from today within 60 minutes of payment are accepted.`,
     });
     return;
   }
 
   const cleanUtr = ocr.utrNumber.replace(/\s+/g, '').trim();
-  if (!cleanUtr || !/^[A-Za-z0-9]{8,40}$/.test(cleanUtr)) {
+  const isKnownDummyUtr =
+    /^(.)\1{7,}$/.test(cleanUtr) ||
+    ['123456789012', '012345678901', '987654321098', '112233445566'].includes(cleanUtr);
+  if (!cleanUtr || !/^[A-Za-z0-9]{10,40}$/.test(cleanUtr) || isKnownDummyUtr) {
     res.status(400).json({
-      error: 'Could not extract a valid UPI Ref / 12-digit UTR number from the screenshot.',
+      invalid: true,
+      error: 'Invalid: Could not extract a valid UPI Ref / 12-digit UTR number from the screenshot.',
     });
     return;
+  }
+
+  // If couple configured a UPI ID and receipt explicitly shows a conflicting @upi or 10-digit mobile, reject it
+  if (wedding.upi_id && ocr.receiverUpiOrName) {
+    const cleanExpectedUpi = wedding.upi_id.trim().toLowerCase();
+    const expectedDigitsMatch = cleanExpectedUpi.match(/(\d{10})/);
+    const expectedPhone = expectedDigitsMatch ? expectedDigitsMatch[1] : '';
+
+    const normalizedReceiver = ocr.receiverUpiOrName.replace(/[\s-]/g, '').toLowerCase();
+    const receiptUpiHandles = normalizedReceiver.match(/[a-z0-9._-]+@[a-z]{2,}/g) || [];
+    const receiptPhones = normalizedReceiver.match(/(?:\+?91)?(\d{10})/g)?.map((p) => p.slice(-10)) || [];
+
+    if (
+      receiptUpiHandles.length > 0 &&
+      !receiptUpiHandles.some((h) => h === cleanExpectedUpi)
+    ) {
+      res.status(400).json({
+        invalid: true,
+        error: `Invalid: Receiver UPI (${receiptUpiHandles[0]}) does not match the couple's UPI ID (${wedding.upi_id}).`,
+      });
+      return;
+    }
+    if (
+      expectedPhone &&
+      receiptPhones.length > 0 &&
+      !receiptPhones.some((p) => p === expectedPhone)
+    ) {
+      res.status(400).json({
+        invalid: true,
+        error: `Invalid: Receiver mobile on screenshot does not match the couple's UPI (${wedding.upi_id}).`,
+      });
+      return;
+    }
   }
 
   // Hydrate existing pending record if provided

@@ -38,7 +38,7 @@ export const env = {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
     '',
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || '',
-  geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
+  geminiApiKey: (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim(),
   gmailUser: process.env.GMAIL_USER || process.env.SMTP_USER || '',
   gmailAppPassword: process.env.GMAIL_APP_PASSWORD || process.env.SMTP_PASS || '',
   smtpHost: process.env.SMTP_HOST || 'smtp.gmail.com',

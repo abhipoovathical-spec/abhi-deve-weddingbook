@@ -6,6 +6,10 @@ export interface UpiOcrResult {
   utrNumber: string;
   isSuccess: boolean;
   receiverUpiOrName: string;
+  paymentDateTimeRaw: string;
+  paymentDateTimeIso: string;
+  isSuspiciousOrFake: boolean;
+  rejectionReason: string;
 }
 
 export async function verifyUpiScreenshotWithGemini(params: {
@@ -13,23 +17,36 @@ export async function verifyUpiScreenshotWithGemini(params: {
   mimeType: string;
   expectedUpiId?: string | null;
   expectedPayeeName?: string | null;
+  currentIstDateTime?: string;
 }): Promise<UpiOcrResult> {
   if (!isGeminiConfigured) {
     throw new Error('AI screenshot verification is not configured (GEMINI_API_KEY is missing).');
   }
 
   const ai = new GoogleGenAI({ apiKey: env.geminiApiKey });
+  const nowIst =
+    params.currentIstDateTime ||
+    new Date().toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    });
 
   const prompt = [
-    'You are a strict Indian UPI payment receipt verifier.',
+    'You are a strict forensic Indian UPI payment receipt verifier.',
     'Inspect this uploaded image (Paytm, Google Pay / GPay, PhonePe, BHIM, or bank UPI app screenshot) and extract exact structured details.',
+    `Current server date/time in IST (Asia/Kolkata): ${nowIst}.`,
     params.expectedUpiId ? `Expected receiver UPI ID (for context): ${params.expectedUpiId}` : '',
     params.expectedPayeeName ? `Expected receiver name (for context): ${params.expectedPayeeName}` : '',
-    'Rules:',
+    'Strict Rules:',
     '1. actualAmount: exact numeric INR amount actually paid as shown on the receipt (e.g., 1001 or 500.5). Return 0 if unreadable.',
-    '2. utrNumber: exact 12-digit UPI Ref No / UTR / Transaction Reference ID with no spaces (if an app displays a longer alphanumeric transaction ID when 12-digit UTR is absent, extract that exact reference with no spaces; return "" if none is visible).',
-    '3. isSuccess: true ONLY if the screenshot clearly indicates the transaction is Paid / Completed / Successful. Return false for Pending, Processing, Failed, Declined, Cancelled, QR-preview screens, or non-payment images.',
-    '4. receiverUpiOrName: the recipient UPI ID or payee name visible on the confirmation screen (return "" if not visible).',
+    '2. utrNumber: exact 12-digit UPI Ref No / UTR / Transaction Reference ID with no spaces (if an app displays an alphanumeric transaction ID when 12-digit UTR is absent, extract that exact reference with no spaces; return "" if none is visible).',
+    '3. isSuccess: true ONLY if this is a genuine, completed UPI payment confirmation screen (Paid / Completed / Successful). Return false for Pending, Processing, Failed, Declined, Cancelled, QR-preview screens, fake/demo receipts, or non-payment images.',
+    '4. receiverUpiOrName: ALL visible recipient details on the confirmation screen including payee name, UPI ID, and/or masked/full phone number (return "" if not visible).',
+    '5. paymentDateTimeRaw: the exact transaction date and time printed INSIDE the payment receipt card (e.g., "11 Dec 2026, 09:41 PM" — NOT the device status bar clock at the top corner of the phone). Return "" if date or time is missing or cropped out.',
+    '6. paymentDateTimeIso: convert paymentDateTimeRaw into ISO-8601 format with IST offset +05:30 (e.g., "2026-12-19T23:31:00+05:30"). Return "" if date or time is missing/unreadable.',
+    '7. isSuspiciousOrFake: set true if ANY of these apply: (a) image contains watermarks or labels like "DEMO", "DEMO TRANSACTION", "TEST", "SAMPLE", "FAKE", "MOCK", "SPECIMEN", "PRANK", "GENERATOR", "TEMPLATE"; (b) fonts, alignment, overlays, or numbers look photoshopped/edited/generated; (c) it is not a real payment confirmation screenshot (e.g., a QR code photo, selfie, blank screen, or home screen). Otherwise false.',
+    '8. rejectionReason: concise reason if isSuspiciousOrFake is true, status is not successful, or date/time is missing; otherwise "".',
   ]
     .filter(Boolean)
     .join('\n');
@@ -59,22 +76,35 @@ export async function verifyUpiScreenshotWithGemini(params: {
           utrNumber: { type: Type.STRING },
           isSuccess: { type: Type.BOOLEAN },
           receiverUpiOrName: { type: Type.STRING },
+          paymentDateTimeRaw: { type: Type.STRING },
+          paymentDateTimeIso: { type: Type.STRING },
+          isSuspiciousOrFake: { type: Type.BOOLEAN },
+          rejectionReason: { type: Type.STRING },
         },
-        required: ['actualAmount', 'utrNumber', 'isSuccess', 'receiverUpiOrName'],
+        required: [
+          'actualAmount',
+          'utrNumber',
+          'isSuccess',
+          'receiverUpiOrName',
+          'paymentDateTimeRaw',
+          'paymentDateTimeIso',
+          'isSuspiciousOrFake',
+          'rejectionReason',
+        ],
       },
     },
   });
 
   const rawText = (response.text || '').trim();
   if (!rawText) {
-    throw new Error('Could not read receipt details from the uploaded screenshot.');
+    throw new Error('Invalid: Could not read receipt details from the uploaded screenshot.');
   }
 
   let parsed: Partial<UpiOcrResult>;
   try {
     parsed = JSON.parse(rawText) as Partial<UpiOcrResult>;
   } catch {
-    throw new Error('Invalid verification response from AI receipt analyzer.');
+    throw new Error('Invalid: Could not parse AI verification result for this screenshot.');
   }
 
   const amountNum = Number(parsed.actualAmount);
@@ -83,5 +113,9 @@ export async function verifyUpiScreenshotWithGemini(params: {
     utrNumber: String(parsed.utrNumber || '').replace(/\s+/g, '').trim(),
     isSuccess: Boolean(parsed.isSuccess),
     receiverUpiOrName: String(parsed.receiverUpiOrName || '').trim(),
+    paymentDateTimeRaw: String(parsed.paymentDateTimeRaw || '').trim(),
+    paymentDateTimeIso: String(parsed.paymentDateTimeIso || '').trim(),
+    isSuspiciousOrFake: Boolean(parsed.isSuspiciousOrFake),
+    rejectionReason: String(parsed.rejectionReason || '').trim(),
   };
 }

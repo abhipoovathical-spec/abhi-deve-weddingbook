@@ -95,6 +95,7 @@ export const GuestWeddingPage: React.FC = () => {
 
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [ocrError, setOcrError] = useState('');
   const [receipt, setReceipt] = useState<{
     type: 'monetary' | 'physical';
     message: string;
@@ -204,22 +205,25 @@ export const GuestWeddingPage: React.FC = () => {
 
   const handleScreenshotPick = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0] || null;
+    if (screenshotPreview) URL.revokeObjectURL(screenshotPreview);
     setScreenshotFile(file);
     setScreenshotPreview(file ? URL.createObjectURL(file) : '');
     setFormError('');
+    setOcrError('');
   };
 
   const submitScreenshotVerification = async () => {
     if (!screenshotFile) {
-      setFormError('Please select your Paytm, Google Pay, or PhonePe payment screenshot first.');
+      setOcrError('Invalid: Please select your Paytm, Google Pay, or PhonePe payment screenshot first.');
       return;
     }
     if (!fullName.trim() || fullName.trim().length < 2) {
-      setFormError('Please enter your Full Name.');
+      setOcrError('Invalid: Please enter your Full Name above before verifying.');
       return;
     }
     setVerifyingOcr(true);
     setFormError('');
+    setOcrError('');
     try {
       const compressed = await compressImageFile(screenshotFile);
       const fd = new FormData();
@@ -253,6 +257,7 @@ export const GuestWeddingPage: React.FC = () => {
       setDirectUpiSession(null);
       setScreenshotFile(null);
       setScreenshotPreview('');
+      setOcrError('');
       setReceipt({
         type: 'monetary',
         message: res.message,
@@ -262,9 +267,11 @@ export const GuestWeddingPage: React.FC = () => {
         mode: 'ai_ocr_upi',
       });
     } catch (err) {
-      setFormError(
-        err instanceof Error ? err.message : 'Screenshot verification failed. Please upload a valid payment receipt.'
-      );
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Invalid: Screenshot verification failed. Please upload a valid payment receipt.';
+      setOcrError(msg.toLowerCase().startsWith('invalid') ? msg : `Invalid: ${msg}`);
     } finally {
       setVerifyingOcr(false);
     }
@@ -338,6 +345,7 @@ export const GuestWeddingPage: React.FC = () => {
     setGiftMessage('');
     setScreenshotFile(null);
     setScreenshotPreview('');
+    setOcrError('');
     setDirectUpiSession(null);
     setIdempotencyKey(crypto.randomUUID ? crypto.randomUUID() : `idem-${Date.now()}`);
   };
@@ -843,6 +851,16 @@ export const GuestWeddingPage: React.FC = () => {
                             alt="Uploaded UPI screenshot preview"
                             className="mx-auto max-h-48 rounded-xl object-contain"
                           />
+                        </div>
+                      )}
+
+                      {ocrError && (
+                        <div
+                          role="alert"
+                          className="mt-3 flex items-start gap-2 rounded-2xl border-2 border-rose-400 bg-rose-50 px-4 py-3 text-left text-xs font-semibold text-rose-800 shadow-sm"
+                        >
+                          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" />
+                          <span>{ocrError}</span>
                         </div>
                       )}
 
