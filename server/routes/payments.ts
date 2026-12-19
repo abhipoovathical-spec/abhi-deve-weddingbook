@@ -145,7 +145,11 @@ router.post('/direct-upi/initiate', async (req, res) => {
       ? buildDirectUpiUri(wedding, Number(data.amount), existing.transaction_ref || undefined)
       : '';
     const qrDataUrl = wedding.upi_id
-      ? await QRCode.toDataURL(upiUri, { width: 320, margin: 2 })
+      ? await QRCode.toDataURL(upiUri, {
+          width: 320,
+          margin: 2,
+          color: { dark: '#000000', light: '#FFFFFF' },
+        })
       : wedding.cover_photo_url || '';
     res.json({
       paymentRecordId: existing.id,
@@ -246,7 +250,11 @@ router.post('/direct-upi/initiate', async (req, res) => {
 
   const upiUri = wedding.upi_id ? buildDirectUpiUri(wedding, data.amount, intentRef) : '';
   const qrDataUrl = wedding.upi_id
-    ? await QRCode.toDataURL(upiUri, { width: 320, margin: 2 })
+    ? await QRCode.toDataURL(upiUri, {
+        width: 320,
+        margin: 2,
+        color: { dark: '#000000', light: '#FFFFFF' },
+      })
     : wedding.cover_photo_url || '';
 
   res.status(201).json({

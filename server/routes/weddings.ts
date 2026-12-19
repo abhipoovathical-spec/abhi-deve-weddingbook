@@ -504,7 +504,7 @@ router.get('/:weddingId/qr', requireAuth, requireWeddingAccess('viewer'), async 
   const qrDataUrl = await QRCode.toDataURL(`${publicUrl}?qr=${qr.qr_token}`, {
     width: 600,
     margin: 2,
-    color: { dark: '#702D3A', light: '#FFFFFF' },
+    color: { dark: '#000000', light: '#FFFFFF' },
   });
 
   res.json({
@@ -557,7 +557,7 @@ router.post('/:weddingId/qr/regenerate', requireAuth, requireWeddingAccess('admi
   const qrDataUrl = await QRCode.toDataURL(`${publicUrl}?qr=${newToken}`, {
     width: 600,
     margin: 2,
-    color: { dark: '#702D3A', light: '#FFFFFF' },
+    color: { dark: '#000000', light: '#FFFFFF' },
   });
 
   res.json({
@@ -586,7 +586,7 @@ router.get('/:weddingId/qr/png', requireAuth, requireWeddingAccess('viewer'), as
   const buffer = await QRCode.toBuffer(url, {
     width: 1000,
     margin: 3,
-    color: { dark: '#702D3A', light: '#FFFFFF' },
+    color: { dark: '#000000', light: '#FFFFFF' },
   });
 
   res.setHeader('Content-Type', 'image/png');
@@ -624,7 +624,7 @@ router.get('/:weddingId/qr/poster-pdf', requireAuth, requireWeddingAccess('viewe
   const qrBuffer = await QRCode.toBuffer(`${publicUrl}${qr ? `?qr=${qr.qr_token}` : ''}`, {
     width: 650,
     margin: 2,
-    color: { dark: '#702D3A', light: '#FFFFFF' },
+    color: { dark: '#000000', light: '#FFFFFF' },
   });
 
   const doc = new PDFDocument({ size: 'A4', margin: 40 });

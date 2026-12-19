@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
-import { Camera, QrCode, Save, Shield, Trash2, UserPlus } from 'lucide-react';
+import { Camera, Crop, QrCode, RefreshCw, Save, Shield, Trash2, Upload, UserPlus } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
+import { CropAspect, ImageCropModal } from '../../components/ImageCropModal';
 import { apiFetch } from '../../lib/api';
 import { compressImageFile } from '../../lib/imageCompress';
 
@@ -28,7 +29,17 @@ export const SettingsTab: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [saveMsg, setSaveMsg] = useState('');
   const [qrCodeFile, setQrCodeFile] = useState<File | null>(null);
+  const [rawQrCodeFile, setRawQrCodeFile] = useState<File | null>(null);
+  const [qrCodePreview, setQrCodePreview] = useState<string>('');
   const [couplePhoto, setCouplePhoto] = useState<File | null>(null);
+  const [rawCouplePhoto, setRawCouplePhoto] = useState<File | null>(null);
+  const [couplePhotoPreview, setCouplePhotoPreview] = useState<string>('');
+  const [cropTarget, setCropTarget] = useState<{
+    kind: 'couple' | 'qr';
+    file: File;
+    aspect: CropAspect;
+    title: string;
+  } | null>(null);
 
   // Family Access
   const [members, setMembers] = useState<WeddingMember[]>([]);
@@ -69,7 +80,11 @@ export const SettingsTab: React.FC = () => {
       if (couplePhoto) fd.append('couplePhoto', await compressImageFile(couplePhoto));
       await apiFetch(`/api/weddings/${activeWedding.id}`, { method: 'PUT', body: fd });
       setQrCodeFile(null);
+      setRawQrCodeFile(null);
+      setQrCodePreview('');
       setCouplePhoto(null);
+      setRawCouplePhoto(null);
+      setCouplePhotoPreview('');
       await refreshSession();
       setSaveMsg('Wedding profile & UPI settings saved.');
     } catch (err) {
@@ -190,37 +205,188 @@ export const SettingsTab: React.FC = () => {
                 className="rounded-xl border border-[#E4DFD2] bg-white px-3.5 py-2.5 text-sm"
               />
             </div>
-            <label className="mt-3 flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#667765] bg-[#EEF1EC]/70 px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#34372F]">
-              <QrCode className="h-4 w-4 text-[#667765]" />
-              <span className="truncate">
-                {qrCodeFile
-                  ? qrCodeFile.name
-                  : 'Upload Payment QR Code (GPay / PhonePe / Paytm Scanner) *'}
-              </span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={!canEdit}
-                className="hidden"
-                onChange={(e) => setQrCodeFile(e.target.files?.[0] || null)}
-              />
-            </label>
+            <div className="mt-3">
+              {qrCodePreview || activeWedding.cover_photo_url ? (
+                <div className="relative h-56 w-full overflow-hidden rounded-2xl border-2 border-[#C5AD82] bg-white shadow-sm">
+                  <img
+                    src={qrCodePreview || activeWedding.cover_photo_url || ''}
+                    alt="Payment QR preview"
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/85 via-black/45 to-transparent p-3">
+                    <span className="truncate text-xs font-semibold text-white">
+                      {qrCodeFile ? qrCodeFile.name : 'Current Payment QR Code'}
+                    </span>
+                    {canEdit && (
+                      <div className="flex items-center gap-2">
+                        {(rawQrCodeFile || qrCodeFile) && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const srcFile = rawQrCodeFile || qrCodeFile;
+                              if (srcFile) {
+                                setCropTarget({
+                                  kind: 'qr',
+                                  file: srcFile,
+                                  aspect: '1:1',
+                                  title: 'Crop & Resize Payment QR Code',
+                                });
+                              }
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg bg-[#C5AD82] px-2.5 py-1.5 text-xs font-bold text-[#1e1a15] shadow-sm transition hover:bg-[#dcc292]"
+                          >
+                            <Crop className="h-3.5 w-3.5" />
+                            Crop / Resize
+                          </button>
+                        )}
+                        <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/40 bg-black/65 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black/85">
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          Change QR
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/png,image/webp"
+                            disabled={!canEdit}
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = '';
+                              if (!file) return;
+                              setRawQrCodeFile(file);
+                              setCropTarget({
+                                kind: 'qr',
+                                file,
+                                aspect: '1:1',
+                                title: 'Crop & Resize Payment QR Code',
+                              });
+                            }}
+                          />
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[#667765] bg-[#EEF1EC] px-4 py-5 text-center transition hover:border-[#C5AD82]">
+                  <QrCode className="h-6 w-6 text-[#667765]" />
+                  <span className="mt-2 text-xs font-bold text-[#34372F]">
+                    Upload Payment QR Code (GPay / PhonePe / Paytm Scanner) *
+                  </span>
+                  <span className="mt-1 inline-flex items-center gap-1 rounded-lg bg-[#667765] px-3 py-1.5 text-[11px] font-semibold text-white">
+                    <Upload className="h-3 w-3" />
+                    Choose QR Image
+                  </span>
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    disabled={!canEdit}
+                    className="hidden"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      e.target.value = '';
+                      if (!file) return;
+                      setRawQrCodeFile(file);
+                      setCropTarget({
+                        kind: 'qr',
+                        file,
+                        aspect: '1:1',
+                        title: 'Crop & Resize Payment QR Code',
+                      });
+                    }}
+                  />
+                </label>
+              )}
+            </div>
           </div>
 
           <div>
-            <label className="flex cursor-pointer items-center justify-center gap-2 rounded-xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-3.5 py-2.5 text-xs font-medium text-[#34372F] transition hover:border-[#667765]">
-              <Camera className="h-4 w-4 text-[#667765]" />
-              <span className="truncate">
-                {couplePhoto ? couplePhoto.name : 'Upload Bride & Groom Photograph (Optional)'}
-              </span>
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                disabled={!canEdit}
-                className="hidden"
-                onChange={(e) => setCouplePhoto(e.target.files?.[0] || null)}
-              />
-            </label>
+            {couplePhotoPreview || activeWedding.couple_photo_url ? (
+              <div className="relative aspect-[16/9] w-full overflow-hidden rounded-2xl border-2 border-[#C5AD82] bg-black shadow-sm">
+                <img
+                  src={couplePhotoPreview || activeWedding.couple_photo_url || ''}
+                  alt="Couple photograph preview"
+                  className="h-full w-full object-cover"
+                />
+                <div className="absolute inset-x-0 bottom-0 flex flex-wrap items-center justify-between gap-2 bg-gradient-to-t from-black/80 via-black/45 to-transparent p-3">
+                  <span className="truncate text-xs font-semibold text-white">
+                    {couplePhoto ? couplePhoto.name : 'Current Bride & Groom Photograph'}
+                  </span>
+                  {canEdit && (
+                    <div className="flex items-center gap-2">
+                      {(rawCouplePhoto || couplePhoto) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const srcFile = rawCouplePhoto || couplePhoto;
+                            if (srcFile) {
+                              setCropTarget({
+                                kind: 'couple',
+                                file: srcFile,
+                                aspect: '16:9',
+                                title: 'Crop & Resize Couple Photograph',
+                              });
+                            }
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg bg-[#C5AD82] px-2.5 py-1.5 text-xs font-bold text-[#1e1a15] shadow-sm transition hover:bg-[#dcc292]"
+                        >
+                          <Crop className="h-3.5 w-3.5" />
+                          Crop / Resize
+                        </button>
+                      )}
+                      <label className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-white/40 bg-black/65 px-2.5 py-1.5 text-xs font-semibold text-white backdrop-blur-sm transition hover:bg-black/85">
+                        <RefreshCw className="h-3.5 w-3.5" />
+                        Change Photo
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          disabled={!canEdit}
+                          className="hidden"
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            e.target.value = '';
+                            if (!file) return;
+                            setRawCouplePhoto(file);
+                            setCropTarget({
+                              kind: 'couple',
+                              file,
+                              aspect: '16:9',
+                              title: 'Crop & Resize Couple Photograph',
+                            });
+                          }}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </div>
+              </div>
+            ) : (
+              <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed border-[#C5AD82] bg-[#F8F6EF] px-4 py-5 text-center transition hover:border-[#667765]">
+                <Camera className="h-5 w-5 text-[#667765]" />
+                <span className="mt-2 text-xs font-semibold text-[#34372F]">
+                  Upload Bride &amp; Groom Photograph (Optional)
+                </span>
+                <span className="mt-0.5 text-[11px] text-[#77776F]">
+                  Crop &amp; resize your couple photo right after selecting
+                </span>
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  disabled={!canEdit}
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    setRawCouplePhoto(file);
+                    setCropTarget({
+                      kind: 'couple',
+                      file,
+                      aspect: '16:9',
+                      title: 'Crop & Resize Couple Photograph',
+                    });
+                  }}
+                />
+              </label>
+            )}
           </div>
 
           {saveMsg && (
@@ -319,6 +485,27 @@ export const SettingsTab: React.FC = () => {
           ))}
         </div>
       </div>
+
+      <ImageCropModal
+        open={Boolean(cropTarget)}
+        file={cropTarget?.file || null}
+        title={cropTarget?.title}
+        defaultAspect={cropTarget?.aspect || '16:9'}
+        onCancel={() => setCropTarget(null)}
+        onConfirm={(croppedFile) => {
+          const url = URL.createObjectURL(croppedFile);
+          if (cropTarget?.kind === 'qr') {
+            if (qrCodePreview) URL.revokeObjectURL(qrCodePreview);
+            setQrCodeFile(croppedFile);
+            setQrCodePreview(url);
+          } else if (cropTarget?.kind === 'couple') {
+            if (couplePhotoPreview) URL.revokeObjectURL(couplePhotoPreview);
+            setCouplePhoto(croppedFile);
+            setCouplePhotoPreview(url);
+          }
+          setCropTarget(null);
+        }}
+      />
     </div>
   );
 };

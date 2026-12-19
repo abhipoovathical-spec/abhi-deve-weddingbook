@@ -403,7 +403,7 @@ export const GuestWeddingPage: React.FC = () => {
 
         {/* Couple Invitation Header Card */}
         <div className="overflow-hidden rounded-3xl border border-[#E4DFD2] bg-white text-[#34372F] shadow-botanical">
-          <div className="relative h-52 bg-[#667765] sm:h-60">
+          <div className="relative aspect-[16/9] w-full max-h-72 bg-[#667765]">
             {heroCandidates[heroPhotoIdx] ? (
               <img
                 src={heroCandidates[heroPhotoIdx]}
@@ -698,7 +698,7 @@ export const GuestWeddingPage: React.FC = () => {
                     . No gateway commission or middleman fee.
                   </p>
 
-                  {(wedding.cover_photo_url || wedding.upi_id) && (
+                  {!directUpiSession && (wedding.cover_photo_url || wedding.upi_id) && (
                     <div className="mt-3 flex flex-col items-center gap-3 rounded-xl border border-[#E4DFD2] bg-white p-3 sm:flex-row sm:items-center sm:justify-between">
                       {wedding.cover_photo_url && (
                         <div className="flex items-center gap-3">
@@ -772,7 +772,7 @@ export const GuestWeddingPage: React.FC = () => {
                           ? 'Scan QR Code (Desktop) or Tap a UPI App (Mobile)'
                           : 'Scan Couple’s Uploaded Payment QR Code'}
                       </p>
-                      <div className="mx-auto mt-2.5 flex flex-wrap items-center justify-center gap-3">
+                      <div className="mx-auto mt-2.5 flex items-center justify-center">
                         <div className="inline-block rounded-2xl border border-[#E4DFD2] bg-white p-3 shadow-sm">
                           <img
                             src={directUpiSession.qrDataUrl}
@@ -780,18 +780,6 @@ export const GuestWeddingPage: React.FC = () => {
                             className="h-44 w-44 object-contain"
                           />
                         </div>
-                        {directUpiSession.upiUri && directUpiSession.uploadedQrUrl && (
-                          <div className="inline-block rounded-2xl border border-[#E4DFD2] bg-white p-3 shadow-sm">
-                            <img
-                              src={directUpiSession.uploadedQrUrl}
-                              alt="Couple Uploaded QR"
-                              className="h-44 w-44 object-contain"
-                            />
-                            <p className="mt-1 text-[10px] font-medium text-[#77776F]">
-                              Couple&apos;s QR
-                            </p>
-                          </div>
-                        )}
                       </div>
                     </div>
 

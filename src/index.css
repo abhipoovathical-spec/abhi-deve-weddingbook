@@ -205,8 +205,12 @@ html[data-theme='royal-gold'] .hover\:bg-\[\#F8F6EF\]:hover {
 }
 
 html[data-theme='royal-gold'] .bg-\[\#EEF1EC\],
+html[data-theme='royal-gold'] .bg-\[\#EEF1EC\]\/90,
+html[data-theme='royal-gold'] .bg-\[\#EEF1EC\]\/80,
+html[data-theme='royal-gold'] .bg-\[\#EEF1EC\]\/70,
+html[data-theme='royal-gold'] .bg-\[\#EEF1EC\]\/60,
 html[data-theme='royal-gold'] .bg-sage-soft {
-  background-color: #2f281f !important;
+  background-color: #241e18 !important;
 }
 
 html[data-theme='royal-gold'] .bg-\[\#667765\],
@@ -325,6 +329,10 @@ html[data-theme='traditional'] .hover\:bg-\[\#F1EEE5\]:hover {
 }
 
 html[data-theme='traditional'] .bg-\[\#EEF1EC\],
+html[data-theme='traditional'] .bg-\[\#EEF1EC\]\/90,
+html[data-theme='traditional'] .bg-\[\#EEF1EC\]\/80,
+html[data-theme='traditional'] .bg-\[\#EEF1EC\]\/70,
+html[data-theme='traditional'] .bg-\[\#EEF1EC\]\/60,
 html[data-theme='traditional'] .bg-sage-soft {
   background-color: #f6e9eb !important;
 }
