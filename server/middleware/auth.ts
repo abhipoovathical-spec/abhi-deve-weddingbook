@@ -66,14 +66,30 @@ export function clearSessionCookie(res: Response): void {
 }
 
 export function extractToken(req: Request): string | null {
+  const authHeader = req.headers.authorization;
+  if (authHeader?.startsWith('Bearer ')) {
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) return bearer;
+  }
+
   const cookieToken = req.cookies?.[COOKIE_NAME];
   if (cookieToken && typeof cookieToken === 'string') return cookieToken;
 
+  return null;
+}
+
+function extractTokenCandidates(req: Request): string[] {
+  const candidates: string[] = [];
   const authHeader = req.headers.authorization;
   if (authHeader?.startsWith('Bearer ')) {
-    return authHeader.slice(7).trim();
+    const bearer = authHeader.slice(7).trim();
+    if (bearer) candidates.push(bearer);
   }
-  return null;
+  const cookieToken = req.cookies?.[COOKIE_NAME];
+  if (cookieToken && typeof cookieToken === 'string' && !candidates.includes(cookieToken)) {
+    candidates.push(cookieToken);
+  }
+  return candidates;
 }
 
 export async function requireAuth(
@@ -81,21 +97,29 @@ export async function requireAuth(
   res: Response,
   next: NextFunction
 ): Promise<void> {
-  const token = extractToken(req);
-  if (!token) {
+  const candidates = extractTokenCandidates(req);
+  if (candidates.length === 0) {
     res.status(401).json({ error: 'Authentication required. Please sign in.' });
     return;
   }
 
   try {
     let payload: { sub: string; email?: string } | null = null;
-    try {
-      payload = jwt.verify(token, env.jwtSecret) as { sub: string; email?: string };
-    } catch {
-      if (isSupabaseConfigured && supabaseAdmin) {
-        const { data: sbAuth } = await supabaseAdmin.auth.getUser(token);
-        if (sbAuth?.user?.email) {
-          payload = { sub: sbAuth.user.id, email: sbAuth.user.email.toLowerCase() };
+    let verifiedToken = candidates[0];
+
+    for (const candidate of candidates) {
+      try {
+        payload = jwt.verify(candidate, env.jwtSecret) as { sub: string; email?: string };
+        verifiedToken = candidate;
+        break;
+      } catch {
+        if (isSupabaseConfigured && supabaseAdmin) {
+          const { data: sbAuth } = await supabaseAdmin.auth.getUser(candidate);
+          if (sbAuth?.user?.email) {
+            payload = { sub: sbAuth.user.id, email: sbAuth.user.email.toLowerCase() };
+            verifiedToken = candidate;
+            break;
+          }
         }
       }
     }
@@ -122,6 +146,14 @@ export async function requireAuth(
         .eq('id', payload.sub)
         .maybeSingle();
       sbUser = (byId.data as Record<string, unknown> | null) || null;
+      if (!sbUser) {
+        const byAuthUid = await supabaseAdmin
+          .from('users')
+          .select('id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active')
+          .eq('auth_uid', payload.sub)
+          .maybeSingle();
+        sbUser = (byAuthUid.data as Record<string, unknown> | null) || null;
+      }
       if (!sbUser && payload.email) {
         const byEmail = await supabaseAdmin
           .from('users')
@@ -133,7 +165,7 @@ export async function requireAuth(
 
       if (sbUser) {
         db.prepare(
-          `INSERT OR IGNORE INTO users
+          `INSERT OR REPLACE INTO users
            (id, bride_name, groom_name, full_name, email, mobile, password_hash, role, is_active)
            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
         ).run(
@@ -159,7 +191,7 @@ export async function requireAuth(
         };
       } else if (payload.email) {
         // Fallback: hydrate directly from Supabase Auth user_metadata and ensure public.users exists
-        const { data: sbAuth } = await supabaseAdmin.auth.getUser(token).catch(() => ({ data: { user: null } }));
+        const { data: sbAuth } = await supabaseAdmin.auth.getUser(verifiedToken).catch(() => ({ data: { user: null } }));
         const authUserRow = sbAuth?.user;
         if (authUserRow?.email) {
           const meta = (authUserRow.user_metadata || {}) as Record<string, string>;

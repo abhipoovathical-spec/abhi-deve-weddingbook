@@ -111,7 +111,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }
       }
 
-      if (status === 401 || status === 403 || !getAuthToken()) {
+      if (status === 401 || status === 403) {
         setAuthToken(null);
         setUser(null);
         setWeddings([]);
@@ -129,16 +129,16 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     const {
       data: { subscription },
     } = supabase.auth.onAuthStateChange((event, session) => {
-      if (event === 'SIGNED_OUT') {
-        setAuthToken(null);
-        setUser(null);
-        setWeddings([]);
-        setActiveWeddingId('');
-        return;
-      }
       if (event === 'TOKEN_REFRESHED' && session?.access_token) {
-        setAuthToken(session.access_token);
-        refreshSession();
+        apiFetch<{ user: User; weddings: Wedding[]; token?: string }>('/api/auth/me', {
+          headers: { Authorization: `Bearer ${session.access_token}` },
+        })
+          .then((data) => {
+            if (data.token) setAuthToken(data.token);
+            setUser(data.user);
+            setWeddings(data.weddings || []);
+          })
+          .catch(() => undefined);
         return;
       }
       if (event === 'SIGNED_IN' && session?.access_token && !getAuthToken()) {
