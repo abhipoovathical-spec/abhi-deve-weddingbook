@@ -15,6 +15,7 @@ export interface UpiOcrResult {
 const DEFAULT_OCR_MODELS = [
   'gemini-3.5-flash-lite',
   'gemini-3.5-flash',
+  'gemini-2.5-flash-lite',
   'gemini-2.5-flash',
   'gemini-2.0-flash',
 ];
@@ -125,12 +126,16 @@ export async function verifyUpiScreenshotWithGemini(params: {
     } catch (err) {
       lastError = err;
       const msg = extractReadableGeminiError(err);
-      const isModelNotFound =
+      const shouldTryNextModel =
         msg.includes('NOT_FOUND') ||
         msg.includes('no longer available') ||
         msg.includes('is not found') ||
-        msg.includes('404');
-      if (!isModelNotFound) {
+        msg.includes('404') ||
+        msg.includes('UNAVAILABLE') ||
+        msg.includes('high demand') ||
+        msg.includes('overloaded') ||
+        msg.includes('503');
+      if (!shouldTryNextModel) {
         throw new Error(`Invalid: ${msg}`);
       }
     }
