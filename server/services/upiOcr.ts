@@ -12,6 +12,24 @@ export interface UpiOcrResult {
   rejectionReason: string;
 }
 
+const DEFAULT_OCR_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+];
+
+function extractReadableGeminiError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err || 'AI screenshot verification failed.');
+  try {
+    const parsed = JSON.parse(raw) as { error?: { message?: string; status?: string } };
+    if (parsed?.error?.message) return parsed.error.message;
+  } catch {
+    // not JSON
+  }
+  return raw;
+}
+
 export async function verifyUpiScreenshotWithGemini(params: {
   imageBuffer: Buffer;
   mimeType: string;
@@ -51,49 +69,76 @@ export async function verifyUpiScreenshotWithGemini(params: {
     .filter(Boolean)
     .join('\n');
 
-  const response = await ai.models.generateContent({
-    model: 'gemini-2.5-flash',
-    contents: [
-      {
-        role: 'user',
-        parts: [
-          { text: prompt },
+  const envModel = (process.env.GEMINI_MODEL || '').trim();
+  const candidates = [...new Set([envModel, ...DEFAULT_OCR_MODELS].filter(Boolean))];
+
+  let response: { text?: string } | null = null;
+  let lastError: unknown = null;
+
+  for (const model of candidates) {
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents: [
           {
-            inlineData: {
-              data: params.imageBuffer.toString('base64'),
-              mimeType: params.mimeType || 'image/jpeg',
-            },
+            role: 'user',
+            parts: [
+              { text: prompt },
+              {
+                inlineData: {
+                  data: params.imageBuffer.toString('base64'),
+                  mimeType: params.mimeType || 'image/jpeg',
+                },
+              },
+            ],
           },
         ],
-      },
-    ],
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: Type.OBJECT,
-        properties: {
-          actualAmount: { type: Type.NUMBER },
-          utrNumber: { type: Type.STRING },
-          isSuccess: { type: Type.BOOLEAN },
-          receiverUpiOrName: { type: Type.STRING },
-          paymentDateTimeRaw: { type: Type.STRING },
-          paymentDateTimeIso: { type: Type.STRING },
-          isSuspiciousOrFake: { type: Type.BOOLEAN },
-          rejectionReason: { type: Type.STRING },
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: {
+            type: Type.OBJECT,
+            properties: {
+              actualAmount: { type: Type.NUMBER },
+              utrNumber: { type: Type.STRING },
+              isSuccess: { type: Type.BOOLEAN },
+              receiverUpiOrName: { type: Type.STRING },
+              paymentDateTimeRaw: { type: Type.STRING },
+              paymentDateTimeIso: { type: Type.STRING },
+              isSuspiciousOrFake: { type: Type.BOOLEAN },
+              rejectionReason: { type: Type.STRING },
+            },
+            required: [
+              'actualAmount',
+              'utrNumber',
+              'isSuccess',
+              'receiverUpiOrName',
+              'paymentDateTimeRaw',
+              'paymentDateTimeIso',
+              'isSuspiciousOrFake',
+              'rejectionReason',
+            ],
+          },
         },
-        required: [
-          'actualAmount',
-          'utrNumber',
-          'isSuccess',
-          'receiverUpiOrName',
-          'paymentDateTimeRaw',
-          'paymentDateTimeIso',
-          'isSuspiciousOrFake',
-          'rejectionReason',
-        ],
-      },
-    },
-  });
+      });
+      lastError = null;
+      break;
+    } catch (err) {
+      lastError = err;
+      const msg = extractReadableGeminiError(err);
+      const isModelNotFound =
+        msg.includes('NOT_FOUND') ||
+        msg.includes('no longer available') ||
+        msg.includes('is not found') ||
+        msg.includes('404');
+      if (!isModelNotFound) {
+        throw new Error(`Invalid: ${msg}`);
+      }
+    }
+  }
+
+  if (lastError || !response) {
+    throw new Error(`Invalid: ${extractReadableGeminiError(lastError)}`);
+  }
 
   const rawText = (response.text || '').trim();
   if (!rawText) {
